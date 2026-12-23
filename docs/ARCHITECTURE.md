@@ -11,9 +11,9 @@
 
 Aurelia Ledger is a full-stack enterprise operations workbench designed for B2B inventory management, customer CRM, order fulfillment, automated CGST/SGST tax invoicing, Google Forms customer intake, and spreadsheet-backed user authentication.
 
-The application uses a **dual-mode architecture** so the exact same frontend UI codebase (`public/index.html`, `public/styles.css`, `public/app.js`) runs seamlessly in two deployment environments:
+The application uses a **dual-mode architecture** so the exact same modular frontend codebase (`public/index.html`, `public/css/*.css`, `public/js/**/*.js`) runs seamlessly in two deployment environments:
 
-1. **Local / Connected Node.js Mode (`npm start`):** Express server (`server.js`) reads and writes directly to two live Google Spreadsheets via the authenticated `gsheets` CLI using serialized write locking and `HttpOnly` session cookies.
+1. **Local / Connected Node.js Mode (`npm start`):** Thin Express entrypoint (`server.js`) mounts modular routers (`src/routes/*`) backed by services (`src/services/*`) that read and write directly to two live Google Spreadsheets via the authenticated `gsheets` CLI using serialized write locking and `HttpOnly` session cookies.
 2. **Vercel Hosted Mode (`*.vercel.app`):** Static assets in `public/` are served from Vercel's CDN while `server.js` acts as a zero-config Express entrypoint (`module.exports = app`). Authentication syncs directly to the live **Login & Access DB** Google Sheet via a free **Google Apps Script Web App** (`AuthSheetWebApp.gs`). ERP views load from `public/seed-data.js` and persist mutations in `localStorage` when no backend Google Sheets credentials are attached.
 
 ---
@@ -77,21 +77,35 @@ flowchart TD
 
 | Path | Responsibility |
 | :--- | :--- |
-| `server.js` | Express application serving static assets, ERP CRUD routes, auth routes (`/api/auth/*`), serialized write queue, 20s read cache, and `gsheets` CLI integration. Exports `module.exports = app` for Vercel compatibility and guards `app.listen()` with `require.main === module && !process.env.VERCEL`. |
+| `server.js` | Thin Vercel-compatible Express entrypoint (directly imports `express`, mounts static `public/` and `/api` routers, SPA fallback, guards `app.listen()` with `require.main === module && !process.env.VERCEL`, exports `module.exports = app`). |
+| `src/config/appConfig.js` | Shared filesystem paths (`ROOT_DIR`, `CONFIG_PATH`, `PUBLIC_DIR`, `APPS_SCRIPT_PATH`) and `loadConfig()` / `saveConfig()`. |
+| `src/lib/formatters.js` | Date helpers (`todayIso`, `addDaysIso`, `nowTimestamp`), numeric coercion (`num`), formula-injection escaping (`safeSheetText`), `nextSequentialId`, and `parseCsvLine`. |
+| `src/lib/crypto.js` | `SESSION_COOKIE`, salted `SHA-256` password hashing, `timingSafeHexEqual`, token generation, and `HttpOnly` cookie helpers. |
+| `src/lib/gsheetsClient.js` | Serialized write queue (`runSerializedWrite`), `gsheets` CLI wrapper (`runGsheets`), `readRange`, `batchWrite`, and sectioned JSON parser (`parseReadAllJson`). |
+| `src/services/erpDataService.js` | 20s read cache (`invalidateCache`), tab parsers (`Inventory`, `Customers`, `Orders`, `Invoices`, `Form_Responses`), KPI computation, `fetchAllSheetData`, and atomic `createOrderRecord`. |
+| `src/services/authService.js` | In-memory session store (`createSession`, `getSessionUser`, `destroySession`), `readAuthUsers`, and `logAuthAudit`. |
+| `src/routes/configRoutes.js` | `/api/health`, `/api/config`, `/api/data`, `/api/sync`, `/api/form-automation`, `/api/apps-script` (with `process.env.VERCEL` 503 guards). |
+| `src/routes/authRoutes.js` | `/api/auth/{me,login,signup,logout}` (with `process.env.VERCEL` 503 guards, serialized writes, timing-safe hash checks, and audit logging). |
+| `src/routes/inventoryRoutes.js` | `/api/inventory` (`POST`, `PUT /:sku`). |
+| `src/routes/customerRoutes.js` | `/api/customers` (`POST`, `PUT /:id`). |
+| `src/routes/orderRoutes.js` | `/api/orders` (`POST`, `PATCH /:id`), `/api/invoices/:id/payment`. |
+| `src/routes/formRoutes.js` | `/api/forms/{submit,sync,import-csv}`. |
 | `config.json` | Stores `spreadsheetId`, `authSpreadsheetId`, `authWebAppUrl`, company GSTIN/address, default tax rate (`18%`), currency (`INR`), and Google Form URL. |
 | `vercel.json` | Zero-config Vercel Express setup with explicit `Content-Type: text/plain; charset=utf-8` headers for `.gs` script downloads. |
 | `package.json` | CommonJS Node.js manifest (`"type": "commonjs"`, `"main": "server.js"`, dependency: `express`). |
-| `public/index.html` | Semantic SPA shell containing both the split-screen `#auth-screen` (Sign In / Create Account) and `#app-shell` (sidebar, topbar, 7 views, modal container, toasts). |
-| `public/styles.css` | Custom Vanilla CSS design system (`Plus Jakarta Sans` + `JetBrains Mono`, marine-navy `#0C2238` sidebar, corporate blue `#0F4C81`, emerald `#0D7A5F`, responsive breakpoints, `@media print` GST Tax Invoice styling). |
-| `public/app.js` | Complete SPA controller: dual-mode ERP API client, dual-mode Auth controller (Apps Script Web App → Express API → browser fallback), bespoke SVG charts (category bar chart + status donut chart), CRUD modals, Indian Rupee amount-in-words converter, printable GST invoices with discount reconciliation, CSV importer, and Apps Script setup modals. |
+| `public/index.html` | Semantic SPA shell loading modular `/css/*.css` stylesheets, classic `/seed-data.js`, and ES module `/js/main.js`. |
+| `public/css/{base,components,auth}.css` | Modular Vanilla CSS design system (`base`: tokens, shell, sidebar, topbar, buttons; `components`: KPIs, tables, badges, modals, GST invoice, print styles; `auth`: split-screen login, `[hidden]` `!important` rules, operator chip). |
+| `public/js/main.js` | ES module boot entrypoint registering all 7 views, binding global controls, and running `checkInitialAuth()`. |
+| `public/js/{state,utils,modal,localStore,api,router,charts,modals,auth}.js` | Acyclic native ES modules for app state, INR/HTML utilities, declarative modal manager, `localStorage` fallback store, dual-mode API client, view router, SVG charts, CRUD/invoice modals, and auth controller. |
+| `public/js/views/{overview,orders,inventory,customers,invoices,forms,settings}.js` | One dedicated ES module per ERP workspace view. |
 | `public/seed-data.js` | Snapshot exported from the live Operations spreadsheet + config for instant rendering on static Vercel hosting. |
-| `google-apps-script/SetupFormsAndSync.gs` | One-click script to generate a live Google Form linked to `Inventory` SKUs and auto-sync submissions to `Form_Responses`, `Customers`, `Inventory`, `Orders`, and `Invoices`. (Mirrored at `public/SetupFormsAndSync.gs`.) |
-| `google-apps-script/AuthSheetWebApp.gs` | Deployable Google Apps Script Web App (`doGet` / `doPost`) enabling live `signup`, `login`, and `logout` writes/verification against `Users` and `Login_Audit` directly from Vercel. (Mirrored at `public/AuthSheetWebApp.gs`.) |
+| `google-apps-script/SetupFormsAndSync.gs` | One-click script to generate a live Google Form linked to `Inventory` SKUs and auto-sync submissions to ERP tabs. (Mirrored at `public/SetupFormsAndSync.gs`.) |
+| `google-apps-script/AuthSheetWebApp.gs` | Deployable Google Apps Script Web App (`doGet` / `doPost`) enabling live `signup`, `login`, and `logout` against `Users` and `Login_Audit` from Vercel. (Mirrored at `public/AuthSheetWebApp.gs`.) |
 | `docs/ARCHITECTURE.md` | This architecture and technical reference document. |
 
 ---
 
-## 5. Backend API Reference (`server.js`)
+## 5. Backend API Reference (`src/routes/`)
 
 ### Authentication Endpoints
 - `GET /api/auth/me` — Returns current session user from `HttpOnly` cookie `al_session` (`401` if signed out; `503` on Vercel static fallback).
@@ -136,5 +150,5 @@ npm start
 - **No plaintext passwords:** All passwords use per-user random salt + `SHA-256` (`sha256(salt:password)`), verified with `crypto.timingSafeEqual` on the Node.js backend.
 - **Formula injection prevention:** Phone numbers and leading `+=@-` strings pass through `safeSheetText()` (prefixing `'`) before writing to Google Sheets so values like `+91 ...` never evaluate as `#ERROR!`.
 - **Serialized writes:** `runSerializedWrite()` queues all mutating Google Sheets requests sequentially to prevent row-index collisions across concurrent calls.
-- **XSS safety:** All rendered table/modal/invoice strings pass through `esc()` HTML escaping in `public/app.js`.
+- **XSS safety:** All rendered table/modal/invoice strings pass through `esc()` HTML escaping in `public/js/utils.js`.
 - **CORS-free Apps Script calls:** `callAuthWebApp()` sends JSON payloads with `Content-Type: text/plain;charset=utf-8` to bypass CORS `OPTIONS` preflight rejections on Google Apps Script Web Apps.

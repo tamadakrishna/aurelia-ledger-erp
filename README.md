@@ -16,12 +16,32 @@ An enterprise B2B operations suite combining **Inventory Management**, **Custome
 - **Invoices:** Status tabs (`Paid`, `Partial`, `Sent`, `Overdue`), `Pay` recording, and **print-ready GST Tax Invoice PDF** with itemized lines, discount reconciliation, CGST (9%) + SGST (9%) split, and Indian Rupee amount-in-words.
 - **Google Forms Hub:** Built-in intake form, CSV bulk importer, one-click Apps Script copy/download (`SetupFormsAndSync.gs`), and live Form embed support.
 
+## Project Structure
+```text
+enterprise-erp/
+├── server.js                      # Thin Express entrypoint (Vercel-compatible module.exports = app)
+├── src/
+│   ├── config/appConfig.js        # Paths & config.json loader/saver
+│   ├── lib/                       # formatters, crypto (SHA-256 + cookies), gsheetsClient
+│   ├── services/                  # erpDataService (cache + KPIs + orders), authService (sessions + audit)
+│   └── routes/                    # configRoutes, authRoutes, inventoryRoutes, customerRoutes, orderRoutes, formRoutes
+├── public/
+│   ├── index.html                 # SPA shell (auth + 7 ERP views)
+│   ├── css/{base,components,auth}.css
+│   ├── js/                        # Native ES modules (state, utils, modal, localStore, api, router, charts, modals, auth, main)
+│   │   └── views/                 # overview, orders, inventory, customers, invoices, forms, settings
+│   ├── seed-data.js               # Static fallback snapshot for Vercel
+│   └── *.gs                       # Downloadable Google Apps Scripts
+├── google-apps-script/            # SetupFormsAndSync.gs & AuthSheetWebApp.gs
+└── docs/ARCHITECTURE.md           # Detailed system architecture & API docs
+```
+
 ## Deploy to Vercel
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/tamadakrishna/aurelia-ledger-erp)
 
-1. Import this repository in Vercel (`Output Directory`: `public`, auto-configured via `vercel.json`).
+1. Import **`tamadakrishna/aurelia-ledger-erp`** in Vercel with default **Root Directory**, **Build Command**, and **Output Directory** (empty) so Vercel detects `server.js` as the Express entrypoint.
 2. Click **Deploy**.
-3. On Vercel static hosting, the UI runs interactively with your live spreadsheet snapshot persisted in browser `localStorage` and still includes the full `SetupFormsAndSync.gs` download & CSV import tools.
+3. On Vercel hosted mode, the UI runs interactively with your live spreadsheet snapshot persisted in browser `localStorage`, and Login / Create Account can connect directly to your live Google Sheet via `AuthSheetWebApp.gs`.
 
 ## Run Locally with Live Google Sheets Sync
 Requires Node.js 18+ and the authenticated `gsheets` CLI:
