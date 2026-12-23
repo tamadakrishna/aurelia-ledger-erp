@@ -1,7 +1,7 @@
 import { state } from './state.js';
 import { fmtINR, esc, badgeClass, toast, amountInWordsINR } from './utils.js';
 import { openModal, closeModal } from './modal.js';
-import { api } from './api.js';
+import { api, isLiveSheetConnected } from './api.js';
 import { updateShellMeta, renderCurrentView } from './router.js';
 
 export function openCreateOrderModal() {
@@ -134,7 +134,12 @@ export function openCreateOrderModal() {
           updateShellMeta();
           closeModal();
           renderCurrentView();
-          toast(`Created ${res.orderId} & Invoice ${res.invoiceId} in Google Sheets!`, 'success');
+          toast(
+            isLiveSheetConnected()
+              ? `Created ${res.orderId} & Invoice ${res.invoiceId} in Google Sheets!`
+              : `Saved ${res.orderId} in browser only — connect Live Sync in Settings to write to Google Sheets.`,
+            isLiveSheetConnected() ? 'success' : 'info'
+          );
           openInvoiceModal(res.invoiceId);
         } catch (err) {
           toast(err.message, 'error');
@@ -215,7 +220,12 @@ export function openInventoryModal(existing) {
           updateShellMeta();
           closeModal();
           renderCurrentView();
-          toast(`${isEdit ? 'Updated' : 'Added'} ${res.sku} in Google Sheets!`, 'success');
+          toast(
+            isLiveSheetConnected()
+              ? `${isEdit ? 'Updated' : 'Added'} ${res.sku} in Google Sheets!`
+              : `Saved ${res.sku} in browser only — connect Live Sync in Settings to write to Google Sheets.`,
+            isLiveSheetConnected() ? 'success' : 'info'
+          );
         } catch (err) {
           toast(err.message, 'error');
         } finally {
@@ -289,7 +299,12 @@ export function openCustomerModal(existing) {
           updateShellMeta();
           closeModal();
           renderCurrentView();
-          toast(`${isEdit ? 'Updated' : 'Created'} ${res.customerId} in Google Sheets!`, 'success');
+          toast(
+            isLiveSheetConnected()
+              ? `${isEdit ? 'Updated' : 'Created'} ${res.customerId} in Google Sheets!`
+              : `Saved ${res.customerId} in browser only — connect Live Sync in Settings to write to Google Sheets.`,
+            isLiveSheetConnected() ? 'success' : 'info'
+          );
         } catch (err) {
           toast(err.message, 'error');
         } finally {

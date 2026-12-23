@@ -33,6 +33,7 @@ router.put('/config', (req, res) => {
     googleFormUrl: String(req.body.googleFormUrl ?? current.googleFormUrl).trim(),
     googleFormEditUrl: String(req.body.googleFormEditUrl ?? current.googleFormEditUrl).trim(),
     authWebAppUrl: String(req.body.authWebAppUrl ?? current.authWebAppUrl ?? '').trim(),
+    erpWebAppUrl: String(req.body.erpWebAppUrl ?? current.erpWebAppUrl ?? '').trim(),
   };
 
   const sheetInput = req.body.spreadsheetUrl ?? req.body.spreadsheetId;

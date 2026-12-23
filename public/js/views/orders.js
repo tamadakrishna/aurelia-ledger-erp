@@ -1,6 +1,6 @@
 import { state } from '../state.js';
 import { fmtINR, esc, badgeClass, toast } from '../utils.js';
-import { api } from '../api.js';
+import { api, isLiveSheetConnected } from '../api.js';
 import { openCreateOrderModal, openInvoiceModal } from '../modals.js';
 import { updateShellMeta } from '../router.js';
 
@@ -113,7 +113,12 @@ export function renderOrders(el) {
         });
         state.data = res.data;
         updateShellMeta();
-        toast(`${orderId} marked ${sel.value} in Google Sheets`, 'success');
+        toast(
+          isLiveSheetConnected()
+            ? `${orderId} marked ${sel.value} in Google Sheets`
+            : `${orderId} updated in browser only — connect Live Sync in Settings for Google Sheets.`,
+          isLiveSheetConnected() ? 'success' : 'info'
+        );
       } catch (err) {
         toast(err.message, 'error');
       } finally {

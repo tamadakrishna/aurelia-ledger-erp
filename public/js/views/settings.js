@@ -1,8 +1,9 @@
 import { state } from '../state.js';
 import { esc, toast, parseSpreadsheetLink } from '../utils.js';
-import { api, loadData, isStaticMode, clearAppsScriptCache } from '../api.js';
+import { api, loadData, isStaticMode, clearAppsScriptCache, getErpWebAppUrl, isLiveSheetConnected } from '../api.js';
 import { updateShellMeta } from '../router.js';
 import { getAuthWebAppUrl, openConnectAuthSheetModal } from '../auth.js';
+import { openConnectErpSheetModal } from '../erpSyncModal.js';
 
 export function renderSettings(el) {
   const { config } = state.data;
@@ -60,7 +61,7 @@ export function renderSettings(el) {
             <h3 class="panel-title">Google Spreadsheet Mapping</h3>
             <div class="panel-subtitle">Paste your own Google Sheet URL or ID to link your workbook</div>
           </div>
-          <span class="badge badge-success" id="cfg-sheet-badge">Connected</span>
+          <span class="badge ${isLiveSheetConnected() ? 'badge-success' : 'badge-warn'}" id="cfg-sheet-badge">${isLiveSheetConnected() ? (getErpWebAppUrl() ? 'Live Web App' : 'Connected') : 'Browser Only'}</span>
         </div>
         <div class="panel-body">
           <form id="sheet-map-form" style="display:flex;flex-direction:column;gap:14px;">
@@ -101,6 +102,7 @@ export function renderSettings(el) {
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button type="button" class="btn btn-secondary btn-sm" id="cfg-test-sheet">Test Connection</button>
               <button type="submit" class="btn btn-primary btn-sm" id="cfg-save-sheet">Save &amp; Map Sheet</button>
+              <button type="button" class="btn ${getErpWebAppUrl() ? 'btn-secondary' : 'btn-success'} btn-sm" id="cfg-connect-erp-sheet">${getErpWebAppUrl() ? 'Manage Live Sync' : 'Connect Live Sync'}</button>
               <a href="${esc(config.spreadsheetUrl || '#')}" id="cfg-open-sheet-link" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">Open Sheet ↗</a>
               <button type="button" class="btn btn-ghost btn-sm" id="cfg-force-sync">Refresh</button>
             </div>
@@ -299,6 +301,7 @@ export function renderSettings(el) {
     }
   });
 
+  el.querySelector('#cfg-connect-erp-sheet')?.addEventListener('click', openConnectErpSheetModal);
   el.querySelector('#cfg-connect-auth-sheet')?.addEventListener('click', openConnectAuthSheetModal);
   el.querySelector('#cfg-force-sync').addEventListener('click', () => loadData(true));
   el.querySelector('#settings-form').addEventListener('submit', async (e) => {

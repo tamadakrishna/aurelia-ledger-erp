@@ -7,6 +7,7 @@ const router = express.Router();
 
 // ORDERS & AUTO-INVOICING
 router.post('/orders', async (req, res) => {
+  if (process.env.VERCEL) return res.status(503).json({ error: 'Vercel snapshot mode active', mode: 'static' });
   try {
     const result = await runSerializedWrite(async () => {
       const state = await fetchAllSheetData(true);
@@ -44,6 +45,7 @@ router.post('/orders', async (req, res) => {
 });
 
 router.patch('/orders/:id', async (req, res) => {
+  if (process.env.VERCEL) return res.status(503).json({ error: 'Vercel snapshot mode active', mode: 'static' });
   try {
     const orderId = String(req.params.id).trim().toUpperCase();
     const result = await runSerializedWrite(async () => {
@@ -71,6 +73,7 @@ router.patch('/orders/:id', async (req, res) => {
 
 // INVOICE PAYMENT RECORDING
 router.post('/invoices/:id/payment', async (req, res) => {
+  if (process.env.VERCEL) return res.status(503).json({ error: 'Vercel snapshot mode active', mode: 'static' });
   try {
     const invoiceId = String(req.params.id).trim().toUpperCase();
     const paymentAmount = num(req.body.amount, 0);

@@ -6,6 +6,7 @@ const { fetchAllSheetData, invalidateCache } = require('../services/erpDataServi
 const router = express.Router();
 
 router.post('/inventory', async (req, res) => {
+  if (process.env.VERCEL) return res.status(503).json({ error: 'Vercel snapshot mode active', mode: 'static' });
   try {
     const result = await runSerializedWrite(async () => {
       const state = await fetchAllSheetData(true);
@@ -43,6 +44,7 @@ router.post('/inventory', async (req, res) => {
 });
 
 router.put('/inventory/:sku', async (req, res) => {
+  if (process.env.VERCEL) return res.status(503).json({ error: 'Vercel snapshot mode active', mode: 'static' });
   try {
     const targetSku = String(req.params.sku).trim().toUpperCase();
     const result = await runSerializedWrite(async () => {

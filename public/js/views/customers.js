@@ -1,15 +1,24 @@
 import { state } from '../state.js';
 import { fmtINR, esc } from '../utils.js';
+import { isLiveSheetConnected } from '../api.js';
 import { openCustomerModal, openCustomerOrdersModal } from '../modals.js';
+import { openConnectErpSheetModal } from '../erpSyncModal.js';
 
 export function renderCustomers(el) {
   const { customers } = state.data;
+  const liveConnected = isLiveSheetConnected();
   const q = state.filters.custSearch.toLowerCase();
   const filtered = customers.filter((c) =>
     !q || [c.customerId, c.fullName, c.company, c.email, c.gstin, c.city].some((v) => String(v || '').toLowerCase().includes(q))
   );
 
   el.innerHTML = `
+    ${!liveConnected ? `
+      <div class="alert-strip">
+        <div><strong>Browser-only mode:</strong> New customers are currently saved only in this browser, not in your Google Spreadsheet. Connect the free Apps Script Web App to write straight to Google Sheets.</div>
+        <button class="btn btn-primary btn-sm" id="cust-connect-sheet-btn">Connect Live Sheet</button>
+      </div>
+    ` : ''}
     <div class="panel">
       <div class="panel-header">
         <div class="toolbar">
@@ -54,6 +63,7 @@ export function renderCustomers(el) {
     </div>
   `;
 
+  el.querySelector('#cust-connect-sheet-btn')?.addEventListener('click', openConnectErpSheetModal);
   el.querySelector('#cust-search').addEventListener('input', (e) => {
     state.filters.custSearch = e.target.value;
     renderCustomers(el);

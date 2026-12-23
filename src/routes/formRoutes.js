@@ -7,6 +7,7 @@ const router = express.Router();
 
 // GOOGLE FORMS: SUBMIT INTAKE FORM DIRECTLY TO FORM_RESPONSES
 router.post('/forms/submit', async (req, res) => {
+  if (process.env.VERCEL) return res.status(503).json({ error: 'Vercel snapshot mode active', mode: 'static' });
   try {
     const result = await runSerializedWrite(async () => {
       const state = await fetchAllSheetData(true);
@@ -82,6 +83,7 @@ router.post('/forms/submit', async (req, res) => {
 
 // GOOGLE FORMS: SYNC ALL PENDING FORM RESPONSES INTO CUSTOMERS, ORDERS, INVENTORY & INVOICES
 router.post('/forms/sync', async (req, res) => {
+  if (process.env.VERCEL) return res.status(503).json({ error: 'Vercel snapshot mode active', mode: 'static' });
   try {
     const result = await runSerializedWrite(async () => {
       const state = await fetchAllSheetData(true);
@@ -140,6 +142,7 @@ router.post('/forms/sync', async (req, res) => {
 
 // GOOGLE FORMS: IMPORT CSV EXPORT
 router.post('/forms/import-csv', async (req, res) => {
+  if (process.env.VERCEL) return res.status(503).json({ error: 'Vercel snapshot mode active', mode: 'static' });
   try {
     const csvText = String(req.body.csv || '').trim();
     if (!csvText) throw new Error('CSV content is empty.');
