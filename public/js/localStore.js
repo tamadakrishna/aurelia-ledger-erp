@@ -143,7 +143,24 @@ export function handleLocalApi(url, opts = {}) {
 
   if (cleanUrl === '/api/data' || cleanUrl === '/api/sync') return store;
   if (cleanUrl === '/api/config' && method === 'PUT') {
-    store.config = { ...store.config, ...body };
+    const nextCfg = { ...store.config, ...body };
+    const sheetInput = body.spreadsheetUrl ?? body.spreadsheetId;
+    if (sheetInput !== undefined && String(sheetInput).trim() !== '') {
+      const m = String(sheetInput).trim().match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]{15,})/);
+      const id = m ? m[1] : (/^[a-zA-Z0-9-_]{20,}$/.test(String(sheetInput).trim()) ? String(sheetInput).trim() : '');
+      if (!id) throw new Error('Invalid Operations Google Spreadsheet link or ID.');
+      nextCfg.spreadsheetId = id;
+      nextCfg.spreadsheetUrl = `https://docs.google.com/spreadsheets/d/${id}/edit`;
+    }
+    const authInput = body.authSpreadsheetUrl ?? body.authSpreadsheetId;
+    if (authInput !== undefined && String(authInput).trim() !== '') {
+      const m = String(authInput).trim().match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]{15,})/);
+      const id = m ? m[1] : (/^[a-zA-Z0-9-_]{20,}$/.test(String(authInput).trim()) ? String(authInput).trim() : '');
+      if (!id) throw new Error('Invalid Login & Access Google Spreadsheet link or ID.');
+      nextCfg.authSpreadsheetId = id;
+      nextCfg.authSpreadsheetUrl = `https://docs.google.com/spreadsheets/d/${id}/edit`;
+    }
+    store.config = nextCfg;
     saveLocalStore(store);
     return store.config;
   }

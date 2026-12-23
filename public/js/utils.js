@@ -74,3 +74,17 @@ export function amountInWordsINR(num) {
   if (rest) parts.push(threeDigits(rest));
   return `${parts.join(' ')} Rupees Only`;
 }
+
+export function parseSpreadsheetLink(input) {
+  const raw = String(input || '').trim();
+  if (!raw) return null;
+  const urlMatch = raw.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]{15,})/);
+  if (urlMatch) {
+    const id = urlMatch[1];
+    return { id, url: `https://docs.google.com/spreadsheets/d/${id}/edit` };
+  }
+  if (/^[a-zA-Z0-9-_]{20,}$/.test(raw)) {
+    return { id: raw, url: `https://docs.google.com/spreadsheets/d/${raw}/edit` };
+  }
+  return null;
+}

@@ -66,18 +66,34 @@ export async function loadData(forceRefresh = false) {
   }
 }
 
+export function clearAppsScriptCache() {
+  state.appsScriptCode = '';
+}
+
+function injectAppsScriptConfig(code) {
+  const cfg = state.data?.config || {};
+  let out = String(code || '');
+  if (cfg.spreadsheetId) {
+    out = out.replace(/const SPREADSHEET_ID = '[^']*';/, `const SPREADSHEET_ID = '${cfg.spreadsheetId}';`);
+  }
+  if (cfg.defaultTaxRate !== undefined && cfg.defaultTaxRate !== '') {
+    out = out.replace(/const DEFAULT_TAX_RATE = \d+(?:\.\d+)?;/, `const DEFAULT_TAX_RATE = ${Number(cfg.defaultTaxRate) || 18};`);
+  }
+  return out;
+}
+
 export async function ensureAppsScriptLoaded() {
   if (state.appsScriptCode) return state.appsScriptCode;
   try {
     const res = await fetch('/SetupFormsAndSync.gs');
     if (res.ok) {
-      state.appsScriptCode = await res.text();
+      state.appsScriptCode = injectAppsScriptConfig(await res.text());
       return state.appsScriptCode;
     }
   } catch { /* fallback below */ }
   try {
     const res = await api('/api/form-automation');
-    state.appsScriptCode = res.code || '';
+    state.appsScriptCode = injectAppsScriptConfig(res.code || '');
   } catch (err) {
     state.appsScriptCode = `// Could not load automation script: ${err.message}`;
   }

@@ -1,10 +1,13 @@
 import { state } from '../state.js';
-import { esc, toast } from '../utils.js';
-import { api, loadData } from '../api.js';
+import { esc, toast, parseSpreadsheetLink } from '../utils.js';
+import { api, loadData, isStaticMode, clearAppsScriptCache } from '../api.js';
+import { updateShellMeta } from '../router.js';
 import { getAuthWebAppUrl, openConnectAuthSheetModal } from '../auth.js';
 
 export function renderSettings(el) {
   const { config } = state.data;
+  const opsTabs = ['Inventory', 'Customers', 'Orders', 'Invoices', 'Form_Responses', 'Dashboard_Summary'];
+
   el.innerHTML = `
     <div class="grid-2">
       <div class="panel" style="margin-bottom:0">
@@ -54,52 +57,247 @@ export function renderSettings(el) {
       <div class="panel" style="margin-bottom:0">
         <div class="panel-header">
           <div>
-            <h3 class="panel-title">Connected Live Google Spreadsheet</h3>
-            <div class="panel-subtitle">All records read &amp; write directly to this workbook</div>
+            <h3 class="panel-title">Google Spreadsheet Mapping</h3>
+            <div class="panel-subtitle">Paste your own Google Sheet URL or ID to link your workbook</div>
           </div>
-          <span class="badge badge-success">Connected</span>
+          <span class="badge badge-success" id="cfg-sheet-badge">Connected</span>
         </div>
-        <div class="panel-body" style="display:flex;flex-direction:column;gap:14px;">
-          <div>
-            <div class="form-label">Spreadsheet Title</div>
-            <div style="font-weight:700;font-size:15px;margin-top:2px;">${esc(config.spreadsheetTitle)}</div>
-          </div>
-          <div>
-            <div class="form-label">Spreadsheet ID</div>
-            <div class="mono" style="margin-top:2px;word-break:break-all;color:var(--text-secondary);">${esc(config.spreadsheetId)}</div>
-          </div>
-          <div>
-            <div class="form-label">Managed Tabs</div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
-              ${['Inventory', 'Customers', 'Orders', 'Invoices', 'Form_Responses', 'Dashboard_Summary'].map((t) => `<span class="badge badge-neutral mono">${t}</span>`).join('')}
+        <div class="panel-body">
+          <form id="sheet-map-form" style="display:flex;flex-direction:column;gap:14px;">
+            <div class="form-field">
+              <label class="form-label" for="cfg-sheet-url">Operations Spreadsheet Link or ID</label>
+              <input
+                class="text-input mono"
+                id="cfg-sheet-url"
+                style="font-size:12px;"
+                placeholder="https://docs.google.com/spreadsheets/d/.../edit"
+                value="${esc(config.spreadsheetUrl || config.spreadsheetId || '')}"
+                required
+              />
+              <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;">
+                Extracted ID: <code class="mono" id="cfg-sheet-id-preview">${esc(config.spreadsheetId || '—')}</code>
+              </div>
             </div>
-          </div>
-          ${config.authSpreadsheetUrl ? `
-            <div style="border-top:1px solid var(--border);padding-top:14px;margin-top:2px;">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                <div class="form-label">Login &amp; Access Spreadsheet</div>
+
+            <div class="form-field">
+              <label class="form-label" for="cfg-sheet-title">Display Name (auto-filled when verified)</label>
+              <input
+                class="text-input"
+                id="cfg-sheet-title"
+                placeholder="e.g., Acme Corp ERP DB"
+                value="${esc(config.spreadsheetTitle || '')}"
+              />
+            </div>
+
+            <div id="cfg-sheet-feedback" style="font-size:12px;line-height:1.45;" hidden></div>
+
+            <div>
+              <div class="form-label">Expected Tabs</div>
+              <div id="cfg-tabs-list" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+                ${opsTabs.map((t) => `<span class="badge badge-neutral mono">${t}</span>`).join('')}
+              </div>
+            </div>
+
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-secondary btn-sm" id="cfg-test-sheet">Test Connection</button>
+              <button type="submit" class="btn btn-primary btn-sm" id="cfg-save-sheet">Save &amp; Map Sheet</button>
+              <a href="${esc(config.spreadsheetUrl || '#')}" id="cfg-open-sheet-link" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">Open Sheet ↗</a>
+              <button type="button" class="btn btn-ghost btn-sm" id="cfg-force-sync">Refresh</button>
+            </div>
+
+            <div style="border-top:1px solid var(--border);padding-top:14px;margin-top:2px;display:flex;flex-direction:column;gap:10px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                <div class="form-label" style="margin:0;">Login &amp; Access Spreadsheet</div>
                 <span class="badge ${getAuthWebAppUrl() ? 'badge-success' : 'badge-warn'}">${getAuthWebAppUrl() ? 'Live Web App Connected' : 'Setup Web App Sync'}</span>
               </div>
-              <div style="font-weight:700;font-size:14px;margin-top:2px;">${esc(config.authSpreadsheetTitle || 'Aurelia Ledger - Login & Access DB')}</div>
-              <div class="mono" style="margin-top:2px;font-size:11.5px;word-break:break-all;color:var(--text-secondary);">${esc(config.authSpreadsheetId || '')}</div>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+              <div class="form-field">
+                <input
+                  class="text-input mono"
+                  id="cfg-auth-sheet-url"
+                  style="font-size:12px;"
+                  placeholder="https://docs.google.com/spreadsheets/d/.../edit"
+                  value="${esc(config.authSpreadsheetUrl || config.authSpreadsheetId || '')}"
+                />
+                <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;">
+                  Extracted ID: <code class="mono" id="cfg-auth-sheet-id-preview">${esc(config.authSpreadsheetId || '—')}</code>
+                </div>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
                 <span class="badge badge-neutral mono">Users</span>
                 <span class="badge badge-neutral mono">Login_Audit</span>
               </div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
-                <a href="${esc(config.authSpreadsheetUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">Open Login Sheet ↗</a>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <a href="${esc(config.authSpreadsheetUrl || '#')}" id="cfg-open-auth-sheet-link" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">Open Login Sheet ↗</a>
                 <button type="button" class="btn btn-primary btn-sm" id="cfg-connect-auth-sheet">${getAuthWebAppUrl() ? 'Manage Sync URL' : 'Connect Live Sync'}</button>
               </div>
             </div>
-          ` : ''}
-          <div style="display:flex;gap:10px;padding-top:8px;">
-            <a href="${esc(config.spreadsheetUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary">Open Google Sheet ↗</a>
-            <button class="btn btn-secondary" id="cfg-force-sync">Force Refresh</button>
-          </div>
+          </form>
         </div>
       </div>
     </div>
   `;
+
+  const urlInput = el.querySelector('#cfg-sheet-url');
+  const titleInput = el.querySelector('#cfg-sheet-title');
+  const idPreview = el.querySelector('#cfg-sheet-id-preview');
+  const feedbackEl = el.querySelector('#cfg-sheet-feedback');
+  const tabsList = el.querySelector('#cfg-tabs-list');
+  const badgeEl = el.querySelector('#cfg-sheet-badge');
+  const openSheetLink = el.querySelector('#cfg-open-sheet-link');
+
+  const authUrlInput = el.querySelector('#cfg-auth-sheet-url');
+  const authIdPreview = el.querySelector('#cfg-auth-sheet-id-preview');
+  const openAuthLink = el.querySelector('#cfg-open-auth-sheet-link');
+
+  function showFeedback(html, color = 'var(--text-secondary)') {
+    feedbackEl.hidden = false;
+    feedbackEl.style.color = color;
+    feedbackEl.innerHTML = html;
+  }
+
+  function refreshPreviews() {
+    const opsParsed = parseSpreadsheetLink(urlInput.value);
+    idPreview.textContent = opsParsed ? opsParsed.id : 'Invalid link or ID';
+    idPreview.style.color = opsParsed ? '' : 'var(--danger-ink)';
+    if (opsParsed) openSheetLink.href = opsParsed.url;
+
+    const rawAuth = authUrlInput.value.trim();
+    if (!rawAuth) {
+      authIdPreview.textContent = '—';
+      authIdPreview.style.color = '';
+    } else {
+      const authParsed = parseSpreadsheetLink(rawAuth);
+      authIdPreview.textContent = authParsed ? authParsed.id : 'Invalid link or ID';
+      authIdPreview.style.color = authParsed ? '' : 'var(--danger-ink)';
+      if (authParsed) openAuthLink.href = authParsed.url;
+    }
+  }
+
+  urlInput.addEventListener('input', refreshPreviews);
+  authUrlInput.addEventListener('input', refreshPreviews);
+
+  el.querySelector('#cfg-test-sheet').addEventListener('click', async () => {
+    const parsed = parseSpreadsheetLink(urlInput.value);
+    if (!parsed) {
+      showFeedback('Paste a valid Google Sheets link (<code>https://docs.google.com/spreadsheets/d/.../edit</code>) or spreadsheet ID.', 'var(--danger-ink)');
+      return;
+    }
+    const btn = el.querySelector('#cfg-test-sheet');
+    btn.disabled = true;
+    btn.textContent = 'Checking…';
+    showFeedback('Verifying access and inspecting tabs…', 'var(--text-muted)');
+
+    if (isStaticMode()) {
+      badgeEl.className = 'badge badge-info';
+      badgeEl.textContent = 'Link Valid';
+      showFeedback(
+        `Valid Google Sheet ID <code>${esc(parsed.id)}</code>. Live tab verification requires the local Node.js backend; click <strong>Save &amp; Map Sheet</strong> to store this link in your browser and update the generated Apps Script.`,
+        'var(--brand)'
+      );
+      btn.disabled = false;
+      btn.textContent = 'Test Connection';
+      return;
+    }
+
+    try {
+      const info = await api('/api/config/test-spreadsheet', {
+        method: 'POST',
+        body: JSON.stringify({ link: urlInput.value.trim(), type: 'operations' }),
+      });
+      if (info.title) titleInput.value = info.title;
+      tabsList.innerHTML = opsTabs.map((t) => {
+        const found = info.tabs.includes(t);
+        return `<span class="badge ${found ? 'badge-success' : 'badge-warn'} mono">${found ? '✓ ' : '! '}${esc(t)}</span>`;
+      }).join('');
+      if (info.missingTabs.length === 0) {
+        badgeEl.className = 'badge badge-success';
+        badgeEl.textContent = 'Verified';
+        showFeedback(`Connected to <strong>${esc(info.title)}</strong> — all ${opsTabs.length} expected tabs found.`, 'var(--success-ink)');
+      } else {
+        badgeEl.className = 'badge badge-warn';
+        badgeEl.textContent = 'Missing Tabs';
+        showFeedback(
+          `Accessible (<strong>${esc(info.title)}</strong>), but missing tab(s): <code>${esc(info.missingTabs.join(', '))}</code>. Create them or run <code>SetupFormsAndSync.gs</code> before syncing.`,
+          'var(--warn-ink)'
+        );
+      }
+    } catch (err) {
+      badgeEl.className = 'badge badge-danger';
+      badgeEl.textContent = 'Check Access';
+      showFeedback(esc(err.message), 'var(--danger-ink)');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Test Connection';
+    }
+  });
+
+  el.querySelector('#sheet-map-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const opsParsed = parseSpreadsheetLink(urlInput.value);
+    if (!opsParsed) {
+      showFeedback('Please enter a valid Operations Google Spreadsheet link or ID.', 'var(--danger-ink)');
+      return;
+    }
+    const rawAuth = authUrlInput.value.trim();
+    const authParsed = rawAuth ? parseSpreadsheetLink(rawAuth) : null;
+    if (rawAuth && !authParsed) {
+      showFeedback('Please enter a valid Login & Access Google Spreadsheet link or ID.', 'var(--danger-ink)');
+      return;
+    }
+
+    const prevId = config.spreadsheetId;
+    const btn = el.querySelector('#cfg-save-sheet');
+    btn.disabled = true;
+    btn.textContent = 'Saving…';
+
+    try {
+      const payload = {
+        spreadsheetUrl: opsParsed.url,
+        spreadsheetId: opsParsed.id,
+        spreadsheetTitle: titleInput.value.trim() || config.spreadsheetTitle,
+      };
+      if (authParsed) {
+        payload.authSpreadsheetUrl = authParsed.url;
+        payload.authSpreadsheetId = authParsed.id;
+      }
+
+      const updated = await api('/api/config', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      state.data.config = updated;
+      if (window.__SEED_DATA__?.config) {
+        Object.assign(window.__SEED_DATA__.config, {
+          spreadsheetId: updated.spreadsheetId,
+          spreadsheetUrl: updated.spreadsheetUrl,
+          spreadsheetTitle: updated.spreadsheetTitle,
+          authSpreadsheetId: updated.authSpreadsheetId,
+          authSpreadsheetUrl: updated.authSpreadsheetUrl,
+        });
+      }
+      clearAppsScriptCache();
+      updateShellMeta();
+
+      if (!isStaticMode() && prevId !== updated.spreadsheetId) {
+        toast('Spreadsheet mapped! Loading data from the new workbook…', 'success');
+        await loadData(true);
+      } else {
+        toast(
+          isStaticMode
+            ? `Mapped spreadsheet ${updated.spreadsheetId} in browser settings & updated Apps Script!`
+            : 'Spreadsheet mapping saved!',
+          'success'
+        );
+        renderSettings(el);
+      }
+    } catch (err) {
+      showFeedback(esc(err.message), 'var(--danger-ink)');
+      toast(err.message, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Save & Map Sheet';
+    }
+  });
 
   el.querySelector('#cfg-connect-auth-sheet')?.addEventListener('click', openConnectAuthSheetModal);
   el.querySelector('#cfg-force-sync').addEventListener('click', () => loadData(true));
@@ -119,6 +317,7 @@ export function renderSettings(el) {
         }),
       });
       state.data.config = updated;
+      clearAppsScriptCache();
       toast('Settings saved!', 'success');
     } catch (err) {
       toast(err.message, 'error');
