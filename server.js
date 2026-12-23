@@ -531,6 +531,9 @@ app.put('/api/config', (req, res) => {
 });
 
 app.get('/api/data', async (req, res) => {
+  if (process.env.VERCEL) {
+    return res.status(503).json({ error: 'Vercel snapshot mode active', mode: 'static' });
+  }
   try {
     const force = req.query.refresh === '1';
     const data = await fetchAllSheetData(force);
@@ -541,6 +544,9 @@ app.get('/api/data', async (req, res) => {
 });
 
 app.post('/api/sync', async (req, res) => {
+  if (process.env.VERCEL) {
+    return res.status(503).json({ error: 'Vercel snapshot mode active', mode: 'static' });
+  }
   try {
     const data = await fetchAllSheetData(true);
     res.json(data);
@@ -1021,6 +1027,10 @@ app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
-app.listen(PORT, HOST, () => {
-  console.log(`Enterprise ERP server listening at http://localhost:${PORT}`);
-});
+if (require.main === module && !process.env.VERCEL) {
+  app.listen(PORT, HOST, () => {
+    console.log(`Enterprise ERP server listening at http://localhost:${PORT}`);
+  });
+}
+
+module.exports = app;

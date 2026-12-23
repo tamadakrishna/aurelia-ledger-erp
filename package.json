@@ -1,6 +1,7 @@
 {
   "name": "enterprise-erp-sheets",
   "version": "1.0.0",
+  "type": "commonjs",
   "description": "Enterprise Inventory, Customer, Order & GST Invoice application backed by live Google Sheets and Google Forms",
   "main": "server.js",
   "scripts": {
