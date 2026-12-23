@@ -15,8 +15,8 @@ export function renderCustomers(el) {
   el.innerHTML = `
     ${!liveConnected ? `
       <div class="alert-strip">
-        <div><strong>Browser-only mode:</strong> New customers are currently saved only in this browser, not in your Google Spreadsheet. Connect the free Apps Script Web App to write straight to Google Sheets.</div>
-        <button class="btn btn-primary btn-sm" id="cust-connect-sheet-btn">Connect Live Sheet</button>
+        <div><strong>Browser-only mode:</strong> Server Google Sheets credentials are not configured yet, so changes save only in this browser. Add your Service Account env vars on the backend to sync live.</div>
+        <button class="btn btn-primary btn-sm" id="cust-connect-sheet-btn">Server Setup</button>
       </div>
     ` : ''}
     <div class="panel">

@@ -1,12 +1,16 @@
 import { state } from '../state.js';
 import { esc, toast, parseSpreadsheetLink } from '../utils.js';
-import { api, loadData, isStaticMode, clearAppsScriptCache, getErpWebAppUrl, isLiveSheetConnected } from '../api.js';
+import { api, loadData, isStaticMode, getBackendMode, isLiveSheetConnected } from '../api.js';
 import { updateShellMeta } from '../router.js';
-import { getAuthWebAppUrl, openConnectAuthSheetModal } from '../auth.js';
 import { openConnectErpSheetModal } from '../erpSyncModal.js';
 
 export function renderSettings(el) {
   const { config } = state.data;
+  const mode = getBackendMode();
+  const live = isLiveSheetConnected();
+  const modeLabel = live
+    ? (mode === 'sheets-api' ? 'Sheets API v4' : 'Local CLI')
+    : 'Browser Only';
   const opsTabs = ['Inventory', 'Customers', 'Orders', 'Invoices', 'Form_Responses', 'Dashboard_Summary'];
 
   el.innerHTML = `
@@ -45,7 +49,7 @@ export function renderSettings(el) {
               <input class="text-input" id="cfg-phone" value="${esc(config.companyPhone)}" />
             </div>
             <div class="form-field full">
-              <label class="form-label" for="cfg-form-url">Published Google Form URL (for live embed)</label>
+              <label class="form-label" for="cfg-form-url">Published Form URL (optional live embed)</label>
               <input class="text-input" id="cfg-form-url" placeholder="https://docs.google.com/forms/d/e/.../viewform" value="${esc(config.googleFormUrl)}" />
             </div>
             <div class="form-field full" style="align-items:flex-end;">
@@ -59,9 +63,9 @@ export function renderSettings(el) {
         <div class="panel-header">
           <div>
             <h3 class="panel-title">Google Spreadsheet Mapping</h3>
-            <div class="panel-subtitle">Paste your own Google Sheet URL or ID to link your workbook</div>
+            <div class="panel-subtitle">Server-side Google Sheets API v4 — zero Apps Script needed</div>
           </div>
-          <span class="badge ${isLiveSheetConnected() ? 'badge-success' : 'badge-warn'}" id="cfg-sheet-badge">${isLiveSheetConnected() ? (getErpWebAppUrl() ? 'Live Web App' : 'Connected') : 'Browser Only'}</span>
+          <span class="badge ${live ? 'badge-success' : 'badge-warn'}" id="cfg-sheet-badge">${modeLabel}</span>
         </div>
         <div class="panel-body">
           <form id="sheet-map-form" style="display:flex;flex-direction:column;gap:14px;">
@@ -101,8 +105,9 @@ export function renderSettings(el) {
 
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button type="button" class="btn btn-secondary btn-sm" id="cfg-test-sheet">Test Connection</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="cfg-init-sheet">Initialize Missing Tabs</button>
               <button type="submit" class="btn btn-primary btn-sm" id="cfg-save-sheet">Save &amp; Map Sheet</button>
-              <button type="button" class="btn ${getErpWebAppUrl() ? 'btn-secondary' : 'btn-success'} btn-sm" id="cfg-connect-erp-sheet">${getErpWebAppUrl() ? 'Manage Live Sync' : 'Connect Live Sync'}</button>
+              <button type="button" class="btn ${live ? 'btn-ghost' : 'btn-success'} btn-sm" id="cfg-server-setup">${live ? 'Server Setup' : 'Configure Server'}</button>
               <a href="${esc(config.spreadsheetUrl || '#')}" id="cfg-open-sheet-link" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">Open Sheet ↗</a>
               <button type="button" class="btn btn-ghost btn-sm" id="cfg-force-sync">Refresh</button>
             </div>
@@ -110,7 +115,7 @@ export function renderSettings(el) {
             <div style="border-top:1px solid var(--border);padding-top:14px;margin-top:2px;display:flex;flex-direction:column;gap:10px;">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
                 <div class="form-label" style="margin:0;">Login &amp; Access Spreadsheet</div>
-                <span class="badge ${getAuthWebAppUrl() ? 'badge-success' : 'badge-warn'}">${getAuthWebAppUrl() ? 'Live Web App Connected' : 'Setup Web App Sync'}</span>
+                <span class="badge ${live ? 'badge-success' : 'badge-warn'}">${live ? 'Server Auth Active' : 'Setup Env Vars'}</span>
               </div>
               <div class="form-field">
                 <input
@@ -130,7 +135,7 @@ export function renderSettings(el) {
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
                 <a href="${esc(config.authSpreadsheetUrl || '#')}" id="cfg-open-auth-sheet-link" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">Open Login Sheet ↗</a>
-                <button type="button" class="btn btn-primary btn-sm" id="cfg-connect-auth-sheet">${getAuthWebAppUrl() ? 'Manage Sync URL' : 'Connect Live Sync'}</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="cfg-init-auth-sheet">Init Auth Tabs</button>
               </div>
             </div>
           </form>
@@ -187,13 +192,13 @@ export function renderSettings(el) {
     const btn = el.querySelector('#cfg-test-sheet');
     btn.disabled = true;
     btn.textContent = 'Checking…';
-    showFeedback('Verifying access and inspecting tabs…', 'var(--text-muted)');
+    showFeedback('Verifying backend access and inspecting tabs…', 'var(--text-muted)');
 
     if (isStaticMode()) {
       badgeEl.className = 'badge badge-info';
       badgeEl.textContent = 'Link Valid';
       showFeedback(
-        `Valid Google Sheet ID <code>${esc(parsed.id)}</code>. Live tab verification requires the local Node.js backend; click <strong>Save &amp; Map Sheet</strong> to store this link in your browser and update the generated Apps Script.`,
+        `Valid Google Sheet ID <code>${esc(parsed.id)}</code>. Set <code>GOOGLE_SERVICE_ACCOUNT_EMAIL</code> and <code>GOOGLE_PRIVATE_KEY</code> on the server to verify live tabs.`,
         'var(--brand)'
       );
       btn.disabled = false;
@@ -219,7 +224,7 @@ export function renderSettings(el) {
         badgeEl.className = 'badge badge-warn';
         badgeEl.textContent = 'Missing Tabs';
         showFeedback(
-          `Accessible (<strong>${esc(info.title)}</strong>), but missing tab(s): <code>${esc(info.missingTabs.join(', '))}</code>. Create them or run <code>SetupFormsAndSync.gs</code> before syncing.`,
+          `Accessible (<strong>${esc(info.title)}</strong>), missing tab(s): <code>${esc(info.missingTabs.join(', '))}</code>. Click <strong>Initialize Missing Tabs</strong> to create them automatically.`,
           'var(--warn-ink)'
         );
       }
@@ -232,6 +237,41 @@ export function renderSettings(el) {
       btn.textContent = 'Test Connection';
     }
   });
+
+  async function initSchema(type, inputEl, btn) {
+    const parsed = parseSpreadsheetLink(inputEl.value);
+    if (!parsed) {
+      showFeedback('Enter a valid Google Spreadsheet link or ID first.', 'var(--danger-ink)');
+      return;
+    }
+    if (isStaticMode()) {
+      openConnectErpSheetModal();
+      return;
+    }
+    btn.disabled = true;
+    const prev = btn.textContent;
+    btn.textContent = 'Initializing…';
+    try {
+      const res = await api('/api/config/init-spreadsheet', {
+        method: 'POST',
+        body: JSON.stringify({ type, link: parsed.url }),
+      });
+      const msg = res.createdTabs?.length
+        ? `Created tab(s): ${res.createdTabs.join(', ')} with headers!`
+        : 'All required tabs & headers already exist!';
+      showFeedback(esc(msg), 'var(--success-ink)');
+      toast(msg, 'success');
+    } catch (err) {
+      showFeedback(esc(err.message), 'var(--danger-ink)');
+      toast(err.message, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = prev;
+    }
+  }
+
+  el.querySelector('#cfg-init-sheet').addEventListener('click', (e) => initSchema('operations', urlInput, e.currentTarget));
+  el.querySelector('#cfg-init-auth-sheet').addEventListener('click', (e) => initSchema('auth', authUrlInput, e.currentTarget));
 
   el.querySelector('#sheet-map-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -277,7 +317,6 @@ export function renderSettings(el) {
           authSpreadsheetUrl: updated.authSpreadsheetUrl,
         });
       }
-      clearAppsScriptCache();
       updateShellMeta();
 
       if (!isStaticMode() && prevId !== updated.spreadsheetId) {
@@ -286,7 +325,7 @@ export function renderSettings(el) {
       } else {
         toast(
           isStaticMode
-            ? `Mapped spreadsheet ${updated.spreadsheetId} in browser settings & updated Apps Script!`
+            ? `Mapped spreadsheet ${updated.spreadsheetId} locally (set server env vars for live sync).`
             : 'Spreadsheet mapping saved!',
           'success'
         );
@@ -301,8 +340,7 @@ export function renderSettings(el) {
     }
   });
 
-  el.querySelector('#cfg-connect-erp-sheet')?.addEventListener('click', openConnectErpSheetModal);
-  el.querySelector('#cfg-connect-auth-sheet')?.addEventListener('click', openConnectAuthSheetModal);
+  el.querySelector('#cfg-server-setup')?.addEventListener('click', openConnectErpSheetModal);
   el.querySelector('#cfg-force-sync').addEventListener('click', () => loadData(true));
   el.querySelector('#settings-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -320,7 +358,6 @@ export function renderSettings(el) {
         }),
       });
       state.data.config = updated;
-      clearAppsScriptCache();
       toast('Settings saved!', 'success');
     } catch (err) {
       toast(err.message, 'error');

@@ -1,16 +1,21 @@
 import { state } from '../state.js';
 import { fmtINR, esc, badgeClass, toast } from '../utils.js';
-import { api, ensureAppsScriptLoaded } from '../api.js';
+import { api, isLiveSheetConnected } from '../api.js';
 import { updateShellMeta, switchView, renderCurrentView } from '../router.js';
 
 export async function handleSyncPendingForms() {
   try {
-    toast('Syncing pending Google Form responses into ERP tabs…');
+    toast('Syncing pending form responses into ERP tabs…');
     const res = await api('/api/forms/sync', { method: 'POST' });
     state.data = res.data;
     updateShellMeta();
     if (res.syncedCount > 0) {
-      toast(`Synced ${res.syncedCount} form response(s) into Orders, Customers, Inventory & Invoices!`, 'success');
+      toast(
+        isLiveSheetConnected()
+          ? `Synced ${res.syncedCount} form response(s) into Google Sheets!`
+          : `Synced ${res.syncedCount} response(s) in browser demo mode.`,
+        isLiveSheetConnected() ? 'success' : 'info'
+      );
     } else if (res.errors?.length) {
       toast(`Sync issue: ${res.errors[0].error}`, 'error');
     } else {
@@ -24,7 +29,23 @@ export async function handleSyncPendingForms() {
 
 export async function renderForms(el) {
   const { formResponses, inventory, kpis, config } = state.data;
-  const code = await ensureAppsScriptLoaded();
+  const webhookUrl = `${window.location.origin}/api/forms/webhook`;
+  const schemaUrl = `${window.location.origin}/api/forms/schema`;
+  const samplePayload = JSON.stringify({
+    customerName: 'Kavya Sharma',
+    company: 'Zenith Labs Pvt Ltd',
+    email: 'kavya@zenithlabs.in',
+    phone: '+91 98200 11223',
+    billingAddress: '42 Tech Park Road',
+    city: 'Bengaluru',
+    gstin: '29AABCZ1234F1Z5',
+    productSku: inventory[0] ? `${inventory[0].sku} - ${inventory[0].name}` : 'INV-1001',
+    quantity: 2,
+    paymentMethod: 'Net-15 Invoice',
+    notes: 'PO-2026-88',
+    autoSync: true,
+  }, null, 2);
+
   const embedUrl = config.googleFormUrl
     ? (config.googleFormUrl.includes('embedded=true') ? config.googleFormUrl : `${config.googleFormUrl}${config.googleFormUrl.includes('?') ? '&' : '?'}embedded=true`)
     : '';
@@ -33,8 +54,8 @@ export async function renderForms(el) {
     <div class="alert-strip ${kpis.pendingFormResponses > 0 ? 'info' : 'success'}">
       <div>
         ${kpis.pendingFormResponses > 0
-          ? `<strong>${kpis.pendingFormResponses} pending Google Form submission${kpis.pendingFormResponses === 1 ? '' : 's'}</strong> in the <code>Form_Responses</code> sheet ready to convert into Customer records, Orders, Inventory deductions, and GST Invoices.`
-          : `<strong>All Google Form responses are synced!</strong> Submit a new entry below, import a Form CSV, or link your live Google Form via Apps Script.`
+          ? `<strong>${kpis.pendingFormResponses} pending form submission${kpis.pendingFormResponses === 1 ? '' : 's'}</strong> in <code>Form_Responses</code> ready to convert into Customer records, Orders, Inventory deductions, and GST Invoices.`
+          : `<strong>All form responses are synced!</strong> Submit a new order below, send JSON to the backend webhook API, or bulk-import CSV exports.`
         }
       </div>
       <button class="btn ${kpis.pendingFormResponses > 0 ? 'btn-primary' : 'btn-secondary'} btn-sm" id="forms-sync-all-btn" ${kpis.pendingFormResponses === 0 ? 'disabled' : ''}>
@@ -48,7 +69,7 @@ export async function renderForms(el) {
         <div class="panel-header">
           <div>
             <h3 class="panel-title">Submit Customer Order (Form Intake)</h3>
-            <div class="panel-subtitle">Appends directly to <code>Form_Responses</code> in your Google Sheet</div>
+            <div class="panel-subtitle">Writes via backend server straight into <code>Form_Responses</code></div>
           </div>
         </div>
         <div class="panel-body">
@@ -115,34 +136,34 @@ export async function renderForms(el) {
         </div>
       </div>
 
-      <!-- One-Click Google Form Builder (Apps Script) & CSV Import -->
+      <!-- Backend Webhook API & CSV Import -->
       <div style="display:flex;flex-direction:column;gap:16px;">
         <div class="panel" style="margin-bottom:0">
           <div class="panel-header">
             <div>
-              <h3 class="panel-title">Connect a Real Google Form (1-Click Setup)</h3>
-              <div class="panel-subtitle">Pre-wired to Spreadsheet ID <code class="mono">${esc(config.spreadsheetId)}</code></div>
+              <h3 class="panel-title">Backend Form Webhook API (No Apps Script)</h3>
+              <div class="panel-subtitle">Connect external forms (Zapier, Make, Tally, Typeform, Google Forms)</div>
             </div>
             <div class="toolbar">
-              <button class="btn btn-secondary btn-sm" id="copy-gas-btn">Copy Script</button>
-              <button class="btn btn-primary btn-sm" id="dl-gas-btn">Download .gs</button>
+              <button class="btn btn-secondary btn-sm" id="copy-webhook-url">Copy URL</button>
+              <button class="btn btn-primary btn-sm" id="copy-webhook-curl">Copy cURL</button>
             </div>
           </div>
           <div class="panel-body">
-            <ol class="step-list" style="margin-top:0;">
-              <li>Open <a href="${esc(config.spreadsheetUrl)}" target="_blank" rel="noopener noreferrer">your Google Spreadsheet ↗</a> and click <strong>Extensions → Apps Script</strong>.</li>
-              <li>Paste the script below, save, select <code>setupEnterpriseOrderForm</code>, and click <strong>Run</strong>.</li>
-              <li>Open <strong>Execution Log</strong> to get your live shareable Google Form URL. Every submission auto-updates <code>Form_Responses</code>, <code>Customers</code>, <code>Inventory</code>, <code>Orders</code>, and <code>Invoices</code>!</li>
-              <li>Optionally paste your Form URL in <a href="#" id="forms-go-settings">Settings</a> to embed it right here.</li>
-            </ol>
-            <pre class="code-box" id="gas-code-preview">${esc(code.slice(0, 1400))}\n// … click "Copy Script" or "Download .gs" for the full automation script (${code.split('\n').length} lines)</pre>
+            <div style="display:flex;flex-direction:column;gap:8px;font-size:12.5px;">
+              <div><strong>Submit Endpoint:</strong> <code class="mono">POST ${esc(webhookUrl)}</code></div>
+              <div><strong>Live Product Dropdown Schema:</strong> <code class="mono">GET ${esc(schemaUrl)}</code></div>
+              <div style="color:var(--text-muted);">Accepts both camelCase keys and Google Form titles (e.g., <code>Customer Full Name</code>, <code>Product / SKU</code>). Optional env var <code>FORM_WEBHOOK_SECRET</code> protects it via <code>X-Webhook-Secret</code> header.</div>
+              <div style="color:var(--text-muted);">Optionally paste a Form URL in <a href="#" id="forms-go-settings">Settings</a> to embed it below.</div>
+            </div>
+            <pre class="code-box" style="max-height:210px;">${esc(samplePayload)}</pre>
           </div>
         </div>
 
         <div class="panel" style="margin-bottom:0">
           <div class="panel-header">
             <div>
-              <h3 class="panel-title">Import Google Form Responses CSV</h3>
+              <h3 class="panel-title">Import Form Responses CSV</h3>
               <div class="panel-subtitle">Bulk-append exported form responses to <code>Form_Responses</code></div>
             </div>
           </div>
@@ -161,13 +182,13 @@ export async function renderForms(el) {
       <div class="panel">
         <div class="panel-header">
           <div>
-            <h3 class="panel-title">Embedded Live Google Form</h3>
-            <div class="panel-subtitle">Customers submit directly into Google Forms</div>
+            <h3 class="panel-title">Embedded Live Form</h3>
+            <div class="panel-subtitle">Customers submit directly into your configured form</div>
           </div>
           <a href="${esc(config.googleFormUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">Open Form in New Tab ↗</a>
         </div>
         <div class="panel-body">
-          <iframe src="${esc(embedUrl)}" class="iframe-preview" title="Live Google Form">Loading Google Form…</iframe>
+          <iframe src="${esc(embedUrl)}" class="iframe-preview" title="Live Form">Loading Form…</iframe>
         </div>
       </div>
     ` : ''}
@@ -176,7 +197,7 @@ export async function renderForms(el) {
       <div class="panel-header">
         <div>
           <h3 class="panel-title">Form Responses Ledger (<code>Form_Responses</code>)</h3>
-          <div class="panel-subtitle">${formResponses.length} total submissions captured in Google Sheets</div>
+          <div class="panel-subtitle">${formResponses.length} total submissions captured</div>
         </div>
       </div>
       <div class="table-wrap">
@@ -216,22 +237,22 @@ export async function renderForms(el) {
     switchView('settings');
   });
 
-  el.querySelector('#copy-gas-btn').addEventListener('click', async () => {
+  el.querySelector('#copy-webhook-url').addEventListener('click', async () => {
     try {
-      await navigator.clipboard.writeText(code);
-      toast('Apps Script copied to clipboard!', 'success');
+      await navigator.clipboard.writeText(webhookUrl);
+      toast('Webhook URL copied!', 'success');
     } catch {
-      toast('Could not copy automatically — use Download .gs instead.', 'error');
+      toast('Could not copy automatically.', 'error');
     }
   });
-  el.querySelector('#dl-gas-btn').addEventListener('click', () => {
-    const blob = new Blob([code], { type: 'text/plain' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'SetupFormsAndSync.gs';
-    a.click();
-    URL.revokeObjectURL(a.href);
-    toast('Downloaded SetupFormsAndSync.gs', 'success');
+  el.querySelector('#copy-webhook-curl').addEventListener('click', async () => {
+    const cmd = `curl -X POST "${webhookUrl}" -H "Content-Type: application/json" -d '${samplePayload.replace(/\n/g, ' ')}'`;
+    try {
+      await navigator.clipboard.writeText(cmd);
+      toast('Sample cURL copied!', 'success');
+    } catch {
+      toast('Could not copy automatically.', 'error');
+    }
   });
 
   el.querySelector('#csv-file-input').addEventListener('change', (e) => {
@@ -254,7 +275,12 @@ export async function renderForms(el) {
       });
       state.data = res.data;
       updateShellMeta();
-      toast(`Imported ${res.importedCount} response row(s) into Google Sheets!`, 'success');
+      toast(
+        isLiveSheetConnected()
+          ? `Imported ${res.importedCount} response row(s) into Google Sheets!`
+          : `Imported ${res.importedCount} row(s) in browser demo mode.`,
+        isLiveSheetConnected() ? 'success' : 'info'
+      );
       renderForms(el);
     } catch (err) {
       toast(err.message, 'error');
@@ -292,7 +318,7 @@ export async function renderForms(el) {
         res.syncedOrder
           ? `Saved ${res.responseId} → Order ${res.syncedOrder.orderId} & Invoice ${res.syncedOrder.invoiceId}`
           : `Saved ${res.responseId} to Form_Responses (Pending sync)`,
-        'success'
+        isLiveSheetConnected() ? 'success' : 'info'
       );
       renderForms(el);
     } catch (err) {

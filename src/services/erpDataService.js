@@ -1,15 +1,14 @@
 const { loadConfig } = require('../config/appConfig');
 const { todayIso, addDaysIso, num, safeSheetText, nextSequentialId } = require('../lib/formatters');
-const { runGsheets, parseReadAllJson } = require('../lib/gsheetsClient');
+const { readAllTabs } = require('../lib/gsheetsClient');
 
-// In-memory read cache (invalidated on every write mutation)
-let cache = null;
-let cacheTimestamp = 0;
+// In-memory read cache keyed by spreadsheetId (invalidated on every write mutation)
+const cacheBySheet = new Map();
 const CACHE_TTL_MS = 20000;
 
-function invalidateCache() {
-  cache = null;
-  cacheTimestamp = 0;
+function invalidateCache(spreadsheetId) {
+  if (spreadsheetId) cacheBySheet.delete(spreadsheetId);
+  else cacheBySheet.clear();
 }
 
 function parseInventory(rows) {
@@ -180,13 +179,14 @@ function computeKpis(data) {
   };
 }
 
-async function fetchAllSheetData(forceRefresh = false) {
-  if (!forceRefresh && cache && Date.now() - cacheTimestamp < CACHE_TTL_MS) {
-    return cache;
+async function fetchAllSheetData(forceRefresh = false, configOverride = null) {
+  const cfg = configOverride || loadConfig();
+  const sheetId = cfg.spreadsheetId;
+  const cached = cacheBySheet.get(sheetId);
+  if (!forceRefresh && cached && Date.now() - cached.ts < CACHE_TTL_MS) {
+    return { ...cached.payload, config: cfg };
   }
-  const cfg = loadConfig();
-  const out = await runGsheets(['readonly', 'read-all', cfg.spreadsheetId, '--json']);
-  const sheets = parseReadAllJson(out);
+  const sheets = await readAllTabs(sheetId, ['Inventory', 'Customers', 'Orders', 'Invoices', 'Form_Responses']);
 
   const inventory = parseInventory(sheets.Inventory || []);
   const customers = parseCustomers(sheets.Customers || []);
@@ -205,8 +205,7 @@ async function fetchAllSheetData(forceRefresh = false) {
     lastSyncedAt: new Date().toISOString(),
   };
 
-  cache = payload;
-  cacheTimestamp = Date.now();
+  cacheBySheet.set(sheetId, { payload, ts: Date.now() });
   return payload;
 }
 

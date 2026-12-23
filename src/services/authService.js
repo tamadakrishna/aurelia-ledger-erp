@@ -1,46 +1,35 @@
 const { nowTimestamp } = require('../lib/formatters');
-const { SESSION_COOKIE, parseCookies, randomToken } = require('../lib/crypto');
+const { SESSION_COOKIE, parseCookies, signSessionToken, verifySessionToken } = require('../lib/crypto');
 const { readRange, batchWrite } = require('../lib/gsheetsClient');
-
-const sessions = new Map(); // token -> { user, expiresAt }
+const { ensureAuthSchema } = require('./sheetSchemaService');
 
 function createSession(user, remember = true) {
-  const token = randomToken(32);
-  sessions.set(token, {
-    user,
-    expiresAt: Date.now() + (remember ? 7 : 1) * 86400000,
-  });
-  return token;
+  const ttlMs = (remember ? 7 : 1) * 86400000;
+  return signSessionToken({ user, exp: Date.now() + ttlMs });
 }
 
 function getSessionUser(req) {
   const token = parseCookies(req)[SESSION_COOKIE];
   if (!token) return null;
-  const sess = sessions.get(token);
-  if (!sess) return null;
-  if (Date.now() > sess.expiresAt) {
-    sessions.delete(token);
-    return null;
-  }
-  return sess.user;
+  return verifySessionToken(token);
 }
 
 function destroySession(req) {
-  const token = parseCookies(req)[SESSION_COOKIE];
-  const sess = token ? sessions.get(token) : null;
-  if (token) sessions.delete(token);
-  return sess?.user || null;
+  return getSessionUser(req);
 }
 
-async function readAuthUsers(authSpreadsheetId) {
-  const rows = await readRange(authSpreadsheetId, 'Users!A1:I500');
+async function readAuthUsers(authSpreadsheetId, ensureSchema = false) {
+  if (ensureSchema) {
+    await ensureAuthSchema(authSpreadsheetId);
+  }
+  const rows = await readRange(authSpreadsheetId, 'Users!A1:I1000');
   return rows.slice(1).map((r, idx) => ({
     rowNumber: idx + 2,
     userId: String(r[0] || '').trim(),
     fullName: String(r[1] || '').trim(),
     email: String(r[2] || '').trim().toLowerCase(),
     role: String(r[3] || 'Operations Manager').trim(),
-    passwordHash: String(r[4] || '').trim(),
+    passwordHash: String(r[4] || '').trim().toLowerCase(),
     salt: String(r[5] || '').trim(),
     status: String(r[6] || 'Active').trim(),
     createdAt: String(r[7] || '').trim(),
@@ -50,7 +39,7 @@ async function readAuthUsers(authSpreadsheetId) {
 
 async function logAuthAudit(authSpreadsheetId, { event, userId, email, role, channel, status }) {
   try {
-    const existing = await readRange(authSpreadsheetId, 'Login_Audit!A1:G500');
+    const existing = await readRange(authSpreadsheetId, 'Login_Audit!A1:G2000');
     const nextRow = Math.max(2, existing.length + 1);
     await batchWrite(authSpreadsheetId, [{
       op: 'write',
