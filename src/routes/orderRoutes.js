@@ -1,22 +1,16 @@
 const express = require('express');
-const { resolveRequestConfig } = require('../config/appConfig');
 const { num } = require('../lib/formatters');
-const { isBackendConfigured, runSerializedWrite, batchWrite } = require('../lib/gsheetsClient');
-const { ensureOperationsSchema } = require('../services/sheetSchemaService');
+const { runSerializedWrite, batchWrite } = require('../lib/gsheetsClient');
 const { fetchAllSheetData, invalidateCache, createOrderRecord } = require('../services/erpDataService');
 
 const router = express.Router();
 
 // ORDERS & AUTO-INVOICING
 router.post('/orders', async (req, res) => {
-  if (!isBackendConfigured()) {
-    return res.status(503).json({ error: 'Google Sheets backend credentials are not configured.', mode: 'unconfigured' });
-  }
+  if (process.env.VERCEL) return res.status(503).json({ error: 'Vercel snapshot mode active', mode: 'static' });
   try {
-    const cfg = resolveRequestConfig(req);
     const result = await runSerializedWrite(async () => {
-      await ensureOperationsSchema(cfg.spreadsheetId);
-      const state = await fetchAllSheetData(true, cfg);
+      const state = await fetchAllSheetData(true);
       const created = await createOrderRecord(state, {
         customerId: req.body.customerId,
         customerName: req.body.customerName,
@@ -35,13 +29,13 @@ router.post('/orders', async (req, res) => {
         source: req.body.source || 'Direct',
         notes: req.body.notes,
       });
-      await batchWrite(cfg.spreadsheetId, created.ops);
-      invalidateCache(cfg.spreadsheetId);
+      await batchWrite(state.config.spreadsheetId, created.ops);
+      invalidateCache();
       return {
         orderId: created.orderId,
         invoiceId: created.invoiceId,
         grandTotal: created.grandTotal,
-        data: await fetchAllSheetData(true, cfg),
+        data: await fetchAllSheetData(true),
       };
     });
     res.status(201).json(result);
@@ -51,14 +45,11 @@ router.post('/orders', async (req, res) => {
 });
 
 router.patch('/orders/:id', async (req, res) => {
-  if (!isBackendConfigured()) {
-    return res.status(503).json({ error: 'Google Sheets backend credentials are not configured.', mode: 'unconfigured' });
-  }
+  if (process.env.VERCEL) return res.status(503).json({ error: 'Vercel snapshot mode active', mode: 'static' });
   try {
-    const cfg = resolveRequestConfig(req);
     const orderId = String(req.params.id).trim().toUpperCase();
     const result = await runSerializedWrite(async () => {
-      const state = await fetchAllSheetData(true, cfg);
+      const state = await fetchAllSheetData(true);
       const order = state.orders.find((o) => o.orderId.toUpperCase() === orderId);
       if (!order) throw new Error(`Order ${orderId} not found.`);
       const ops = [];
@@ -69,10 +60,10 @@ router.patch('/orders/:id', async (req, res) => {
         ops.push({ op: 'write', range: `Orders!K${order.rowNumber}`, data: [[String(req.body.paymentStatus)]] });
       }
       if (ops.length) {
-        await batchWrite(cfg.spreadsheetId, ops);
+        await batchWrite(state.config.spreadsheetId, ops);
       }
-      invalidateCache(cfg.spreadsheetId);
-      return { orderId: order.orderId, data: await fetchAllSheetData(true, cfg) };
+      invalidateCache();
+      return { orderId: order.orderId, data: await fetchAllSheetData(true) };
     });
     res.json(result);
   } catch (err) {
@@ -82,17 +73,14 @@ router.patch('/orders/:id', async (req, res) => {
 
 // INVOICE PAYMENT RECORDING
 router.post('/invoices/:id/payment', async (req, res) => {
-  if (!isBackendConfigured()) {
-    return res.status(503).json({ error: 'Google Sheets backend credentials are not configured.', mode: 'unconfigured' });
-  }
+  if (process.env.VERCEL) return res.status(503).json({ error: 'Vercel snapshot mode active', mode: 'static' });
   try {
-    const cfg = resolveRequestConfig(req);
     const invoiceId = String(req.params.id).trim().toUpperCase();
     const paymentAmount = num(req.body.amount, 0);
     if (paymentAmount <= 0) throw new Error('Payment amount must be greater than zero.');
 
     const result = await runSerializedWrite(async () => {
-      const state = await fetchAllSheetData(true, cfg);
+      const state = await fetchAllSheetData(true);
       const inv = state.invoices.find((i) => i.invoiceId.toUpperCase() === invoiceId);
       if (!inv) throw new Error(`Invoice ${invoiceId} not found.`);
 
@@ -111,9 +99,9 @@ router.post('/invoices/:id/payment', async (req, res) => {
           data: [[newOrderPayStatus]],
         });
       }
-      await batchWrite(cfg.spreadsheetId, ops);
-      invalidateCache(cfg.spreadsheetId);
-      return { invoiceId: inv.invoiceId, amountPaid: newPaid, status: newOrderPayStatus, data: await fetchAllSheetData(true, cfg) };
+      await batchWrite(state.config.spreadsheetId, ops);
+      invalidateCache();
+      return { invoiceId: inv.invoiceId, amountPaid: newPaid, status: newOrderPayStatus, data: await fetchAllSheetData(true) };
     });
     res.json(result);
   } catch (err) {

@@ -1,37 +1,23 @@
 const express = require('express');
-const { loadConfig, saveConfig, resolveRequestConfig } = require('../config/appConfig');
+const fs = require('fs');
+const { APPS_SCRIPT_PATH, loadConfig, saveConfig } = require('../config/appConfig');
 const { num, parseSpreadsheetLink } = require('../lib/formatters');
-const { getBackendMode, isBackendConfigured, getSpreadsheetInfo } = require('../lib/gsheetsClient');
-const { OPERATIONS_HEADERS, AUTH_HEADERS, ensureOperationsSchema, ensureAuthSchema } = require('../services/sheetSchemaService');
+const { runGsheets } = require('../lib/gsheetsClient');
 const { fetchAllSheetData, invalidateCache } = require('../services/erpDataService');
 
 const router = express.Router();
 
 const EXPECTED_TABS = {
-  operations: Object.keys(OPERATIONS_HEADERS),
-  auth: Object.keys(AUTH_HEADERS),
+  operations: ['Inventory', 'Customers', 'Orders', 'Invoices', 'Form_Responses', 'Dashboard_Summary'],
+  auth: ['Users', 'Login_Audit'],
 };
 
 router.get('/health', (req, res) => {
-  const cfg = resolveRequestConfig(req);
-  const mode = getBackendMode();
-  res.json({
-    ok: true,
-    mode,
-    backendConfigured: mode !== 'unconfigured',
-    spreadsheetId: cfg.spreadsheetId,
-    authSpreadsheetId: cfg.authSpreadsheetId,
-  });
+  res.json({ ok: true, spreadsheetId: loadConfig().spreadsheetId });
 });
 
 router.get('/config', (req, res) => {
-  const cfg = resolveRequestConfig(req);
-  const mode = getBackendMode();
-  res.json({
-    ...cfg,
-    backendMode: mode,
-    backendConfigured: mode !== 'unconfigured',
-  });
+  res.json(loadConfig());
 });
 
 router.put('/config', (req, res) => {
@@ -46,6 +32,8 @@ router.put('/config', (req, res) => {
     defaultTaxRate: num(req.body.defaultTaxRate, current.defaultTaxRate),
     googleFormUrl: String(req.body.googleFormUrl ?? current.googleFormUrl).trim(),
     googleFormEditUrl: String(req.body.googleFormEditUrl ?? current.googleFormEditUrl).trim(),
+    authWebAppUrl: String(req.body.authWebAppUrl ?? current.authWebAppUrl ?? '').trim(),
+    erpWebAppUrl: String(req.body.erpWebAppUrl ?? current.erpWebAppUrl ?? '').trim(),
   };
 
   const sheetInput = req.body.spreadsheetUrl ?? req.body.spreadsheetId;
@@ -78,22 +66,14 @@ router.put('/config', (req, res) => {
     updated.authSpreadsheetTitle = String(req.body.authSpreadsheetTitle).trim();
   }
 
-  const saved = saveConfig(updated);
+  saveConfig(updated);
   invalidateCache();
-  const mode = getBackendMode();
-  res.json({
-    ...saved,
-    backendMode: mode,
-    backendConfigured: mode !== 'unconfigured',
-  });
+  res.json(updated);
 });
 
 router.post('/config/test-spreadsheet', async (req, res) => {
-  if (!isBackendConfigured()) {
-    return res.status(503).json({
-      error: 'Google Sheets backend credentials are not configured on this server.',
-      mode: 'unconfigured',
-    });
+  if (process.env.VERCEL) {
+    return res.status(503).json({ error: 'Vercel snapshot mode active', mode: 'static' });
   }
   const type = req.body.type === 'auth' ? 'auth' : 'operations';
   const parsed = parseSpreadsheetLink(req.body.link || req.body.spreadsheetUrl || req.body.spreadsheetId);
@@ -103,7 +83,8 @@ router.post('/config/test-spreadsheet', async (req, res) => {
     });
   }
   try {
-    const info = await getSpreadsheetInfo(parsed.id);
+    const raw = await runGsheets(['readonly', 'info', parsed.id, '--json']);
+    const info = JSON.parse(raw || '{}');
     const title = info.properties?.title || 'Google Spreadsheet';
     const url = info.spreadsheetUrl || parsed.url;
     const tabs = (Array.isArray(info.sheets) ? info.sheets : [])
@@ -114,7 +95,6 @@ router.post('/config/test-spreadsheet', async (req, res) => {
     res.json({
       ok: true,
       type,
-      backendMode: getBackendMode(),
       spreadsheetId: parsed.id,
       spreadsheetUrl: url,
       title,
@@ -124,76 +104,51 @@ router.post('/config/test-spreadsheet', async (req, res) => {
     });
   } catch (err) {
     res.status(400).json({
-      error: `Could not access spreadsheet ${parsed.id}. Share it as Editor with your Google Service Account email or connected account. (${err.message})`,
+      error: `Could not access spreadsheet ${parsed.id}. Ensure it is shared with your connected Google account. (${err.message})`,
     });
-  }
-});
-
-router.post('/config/init-spreadsheet', async (req, res) => {
-  if (!isBackendConfigured()) {
-    return res.status(503).json({
-      error: 'Google Sheets backend credentials are not configured on this server.',
-      mode: 'unconfigured',
-    });
-  }
-  const type = req.body.type === 'auth' ? 'auth' : 'operations';
-  const cfg = resolveRequestConfig(req);
-  const rawLink = req.body.link || req.body.spreadsheetUrl || req.body.spreadsheetId
-    || (type === 'auth' ? cfg.authSpreadsheetId : cfg.spreadsheetId);
-  const parsed = parseSpreadsheetLink(rawLink);
-  if (!parsed) {
-    return res.status(400).json({ error: 'Invalid Google Spreadsheet link or ID.' });
-  }
-  try {
-    const result = type === 'auth'
-      ? await ensureAuthSchema(parsed.id)
-      : await ensureOperationsSchema(parsed.id);
-    invalidateCache(parsed.id);
-    res.json({ ok: true, type, ...result });
-  } catch (err) {
-    res.status(400).json({ error: err.message });
   }
 });
 
 router.get('/data', async (req, res) => {
-  if (!isBackendConfigured()) {
-    return res.status(503).json({
-      error: 'Google Sheets backend credentials are not configured. Set GOOGLE_SERVICE_ACCOUNT_EMAIL and GOOGLE_PRIVATE_KEY.',
-      mode: 'unconfigured',
-    });
+  if (process.env.VERCEL) {
+    return res.status(503).json({ error: 'Vercel snapshot mode active', mode: 'static' });
   }
   try {
-    const cfg = resolveRequestConfig(req);
     const force = req.query.refresh === '1';
-    const data = await fetchAllSheetData(force, cfg);
-    res.json({
-      ...data,
-      backendMode: getBackendMode(),
-      backendConfigured: true,
-    });
+    const data = await fetchAllSheetData(force);
+    res.json(data);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
 router.post('/sync', async (req, res) => {
-  if (!isBackendConfigured()) {
-    return res.status(503).json({
-      error: 'Google Sheets backend credentials are not configured.',
-      mode: 'unconfigured',
-    });
+  if (process.env.VERCEL) {
+    return res.status(503).json({ error: 'Vercel snapshot mode active', mode: 'static' });
   }
   try {
-    const cfg = resolveRequestConfig(req);
-    const data = await fetchAllSheetData(true, cfg);
-    res.json({
-      ...data,
-      backendMode: getBackendMode(),
-      backendConfigured: true,
-    });
+    const data = await fetchAllSheetData(true);
+    res.json(data);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
+
+function serveAppsScript(req, res) {
+  const cfg = loadConfig();
+  let code = fs.readFileSync(APPS_SCRIPT_PATH, 'utf8');
+  code = code.replace(
+    /const SPREADSHEET_ID = '[^']*';/,
+    `const SPREADSHEET_ID = '${cfg.spreadsheetId}';`
+  );
+  code = code.replace(
+    /const DEFAULT_TAX_RATE = \d+;/,
+    `const DEFAULT_TAX_RATE = ${num(cfg.defaultTaxRate, 18)};`
+  );
+  res.json({ spreadsheetId: cfg.spreadsheetId, code });
+}
+
+router.get('/form-automation', serveAppsScript);
+router.get('/apps-script', serveAppsScript);
 
 module.exports = router;

@@ -1,27 +1,23 @@
 const express = require('express');
-const { resolveRequestConfig } = require('../config/appConfig');
 const { todayIso, safeSheetText, nextSequentialId } = require('../lib/formatters');
-const { isBackendConfigured, runSerializedWrite, batchWrite } = require('../lib/gsheetsClient');
-const { ensureOperationsSchema } = require('../services/sheetSchemaService');
+const { runSerializedWrite, batchWrite } = require('../lib/gsheetsClient');
 const { fetchAllSheetData, invalidateCache } = require('../services/erpDataService');
 
 const router = express.Router();
 
 router.post('/customers', async (req, res) => {
-  if (!isBackendConfigured()) {
-    return res.status(503).json({ error: 'Google Sheets backend credentials are not configured.', mode: 'unconfigured' });
+  if (process.env.VERCEL) {
+    return res.status(503).json({ error: 'Vercel snapshot mode active', mode: 'static' });
   }
   try {
-    const cfg = resolveRequestConfig(req);
     const result = await runSerializedWrite(async () => {
-      await ensureOperationsSchema(cfg.spreadsheetId);
-      const state = await fetchAllSheetData(true, cfg);
+      const state = await fetchAllSheetData(true);
       const fullName = String(req.body.fullName || '').trim();
       if (!fullName) throw new Error('Customer name is required.');
       const nextRow = state.customers.reduce((m, c) => Math.max(m, c.rowNumber), 1) + 1;
       const customerId = nextSequentialId(state.customers, 'customerId', 'CUS-', 200);
 
-      await batchWrite(cfg.spreadsheetId, [{
+      await batchWrite(state.config.spreadsheetId, [{
         op: 'write',
         range: `Customers!A${nextRow}:K${nextRow}`,
         data: [[
@@ -38,8 +34,8 @@ router.post('/customers', async (req, res) => {
           todayIso(),
         ]],
       }]);
-      invalidateCache(cfg.spreadsheetId);
-      return { customerId, data: await fetchAllSheetData(true, cfg) };
+      invalidateCache();
+      return { customerId, data: await fetchAllSheetData(true) };
     });
     res.status(201).json(result);
   } catch (err) {
@@ -48,18 +44,17 @@ router.post('/customers', async (req, res) => {
 });
 
 router.put('/customers/:id', async (req, res) => {
-  if (!isBackendConfigured()) {
-    return res.status(503).json({ error: 'Google Sheets backend credentials are not configured.', mode: 'unconfigured' });
+  if (process.env.VERCEL) {
+    return res.status(503).json({ error: 'Vercel snapshot mode active', mode: 'static' });
   }
   try {
-    const cfg = resolveRequestConfig(req);
     const targetId = String(req.params.id).trim().toUpperCase();
     const result = await runSerializedWrite(async () => {
-      const state = await fetchAllSheetData(true, cfg);
+      const state = await fetchAllSheetData(true);
       const cust = state.customers.find((c) => c.customerId.toUpperCase() === targetId);
       if (!cust) throw new Error(`Customer ${targetId} not found.`);
       const r = cust.rowNumber;
-      await batchWrite(cfg.spreadsheetId, [{
+      await batchWrite(state.config.spreadsheetId, [{
         op: 'write',
         range: `Customers!A${r}:K${r}`,
         data: [[
@@ -76,8 +71,8 @@ router.put('/customers/:id', async (req, res) => {
           cust.createdAt || todayIso(),
         ]],
       }]);
-      invalidateCache(cfg.spreadsheetId);
-      return { customerId: cust.customerId, data: await fetchAllSheetData(true, cfg) };
+      invalidateCache();
+      return { customerId: cust.customerId, data: await fetchAllSheetData(true) };
     });
     res.json(result);
   } catch (err) {

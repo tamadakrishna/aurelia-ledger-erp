@@ -1,21 +1,15 @@
 const express = require('express');
-const { resolveRequestConfig } = require('../config/appConfig');
 const { todayIso, num, nextSequentialId } = require('../lib/formatters');
-const { isBackendConfigured, runSerializedWrite, batchWrite } = require('../lib/gsheetsClient');
-const { ensureOperationsSchema } = require('../services/sheetSchemaService');
+const { runSerializedWrite, batchWrite } = require('../lib/gsheetsClient');
 const { fetchAllSheetData, invalidateCache } = require('../services/erpDataService');
 
 const router = express.Router();
 
 router.post('/inventory', async (req, res) => {
-  if (!isBackendConfigured()) {
-    return res.status(503).json({ error: 'Google Sheets backend credentials are not configured.', mode: 'unconfigured' });
-  }
+  if (process.env.VERCEL) return res.status(503).json({ error: 'Vercel snapshot mode active', mode: 'static' });
   try {
-    const cfg = resolveRequestConfig(req);
     const result = await runSerializedWrite(async () => {
-      await ensureOperationsSchema(cfg.spreadsheetId);
-      const state = await fetchAllSheetData(true, cfg);
+      const state = await fetchAllSheetData(true);
       const nextRow = state.inventory.reduce((m, i) => Math.max(m, i.rowNumber), 1) + 1;
       const sku = (req.body.sku || nextSequentialId(state.inventory, 'sku', 'INV-', 1000)).trim().toUpperCase();
       if (state.inventory.some((i) => i.sku.toUpperCase() === sku)) {
@@ -24,7 +18,7 @@ router.post('/inventory', async (req, res) => {
       const name = String(req.body.name || '').trim();
       if (!name) throw new Error('Product name is required.');
 
-      await batchWrite(cfg.spreadsheetId, [{
+      await batchWrite(state.config.spreadsheetId, [{
         op: 'write',
         range: `Inventory!A${nextRow}:J${nextRow}`,
         data: [[
@@ -40,8 +34,8 @@ router.post('/inventory', async (req, res) => {
           todayIso(),
         ]],
       }]);
-      invalidateCache(cfg.spreadsheetId);
-      return { sku, data: await fetchAllSheetData(true, cfg) };
+      invalidateCache();
+      return { sku, data: await fetchAllSheetData(true) };
     });
     res.status(201).json(result);
   } catch (err) {
@@ -50,18 +44,15 @@ router.post('/inventory', async (req, res) => {
 });
 
 router.put('/inventory/:sku', async (req, res) => {
-  if (!isBackendConfigured()) {
-    return res.status(503).json({ error: 'Google Sheets backend credentials are not configured.', mode: 'unconfigured' });
-  }
+  if (process.env.VERCEL) return res.status(503).json({ error: 'Vercel snapshot mode active', mode: 'static' });
   try {
-    const cfg = resolveRequestConfig(req);
     const targetSku = String(req.params.sku).trim().toUpperCase();
     const result = await runSerializedWrite(async () => {
-      const state = await fetchAllSheetData(true, cfg);
+      const state = await fetchAllSheetData(true);
       const item = state.inventory.find((i) => i.sku.toUpperCase() === targetSku);
       if (!item) throw new Error(`SKU ${targetSku} not found.`);
       const r = item.rowNumber;
-      await batchWrite(cfg.spreadsheetId, [{
+      await batchWrite(state.config.spreadsheetId, [{
         op: 'write',
         range: `Inventory!A${r}:J${r}`,
         data: [[
@@ -77,8 +68,8 @@ router.put('/inventory/:sku', async (req, res) => {
           todayIso(),
         ]],
       }]);
-      invalidateCache(cfg.spreadsheetId);
-      return { sku: item.sku, data: await fetchAllSheetData(true, cfg) };
+      invalidateCache();
+      return { sku: item.sku, data: await fetchAllSheetData(true) };
     });
     res.json(result);
   } catch (err) {
