@@ -132,11 +132,19 @@ export function setAuthWebAppUrl(url) {
 export async function callAuthWebApp(payload, overrideUrl = '') {
   const url = (overrideUrl || getAuthWebAppUrl()).trim();
   if (!url) throw new Error('Google Sheet Auth Web App URL is not configured.');
+  let authSheetId = state.data?.config?.authSpreadsheetId || '';
+  if (!authSheetId) {
+    try {
+      const saved = JSON.parse(localStorage.getItem('aurelia_ledger_erp_v1') || '{}');
+      authSheetId = saved?.config?.authSpreadsheetId || '';
+    } catch { /* ignore */ }
+  }
+  if (!authSheetId) authSheetId = window.__SEED_DATA__?.config?.authSpreadsheetId || '';
   // Send JSON as text/plain to avoid CORS OPTIONS preflight with Google Apps Script Web Apps
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ authSpreadsheetId: authSheetId, ...payload }),
     redirect: 'follow',
   });
   const text = await res.text();
@@ -144,7 +152,7 @@ export async function callAuthWebApp(payload, overrideUrl = '') {
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new Error('Unexpected response from Web App URL. Make sure you deployed as Web app with "Execute as: Me" and "Who has access: Anyone" and copied the /exec URL.');
+    throw new Error('Unexpected response from Web App URL. Make sure you deployed AureliaLedgerUnified.gs as a single Web app file with "Execute as: Me" and "Who has access: Anyone".');
   }
   if (!parsed.ok) throw new Error(parsed.error || 'Google Sheet authentication failed.');
   return parsed;
@@ -152,14 +160,16 @@ export async function callAuthWebApp(payload, overrideUrl = '') {
 
 export async function loadAuthAppsScript() {
   if (authAppsScriptCache) return authAppsScriptCache;
-  try {
-    const res = await fetch('/AuthSheetWebApp.gs');
-    if (res.ok) {
-      authAppsScriptCache = await res.text();
-      return authAppsScriptCache;
-    }
-  } catch { /* fallback */ }
-  return '// Open google-apps-script/AuthSheetWebApp.gs in the GitHub repository.';
+  for (const path of ['/AureliaLedgerUnified.gs', '/AuthSheetWebApp.gs']) {
+    try {
+      const res = await fetch(path);
+      if (res.ok) {
+        authAppsScriptCache = await res.text();
+        return authAppsScriptCache;
+      }
+    } catch { /* fallback */ }
+  }
+  return '// Open google-apps-script/AureliaLedgerUnified.gs in the GitHub repository.';
 }
 
 export async function openConnectAuthSheetModal() {

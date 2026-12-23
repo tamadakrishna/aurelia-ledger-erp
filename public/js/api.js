@@ -270,12 +270,14 @@ export async function ensureAppsScriptLoaded() {
 
 export async function loadErpAppsScript() {
   if (erpAppsScriptCache) return injectAppsScriptConfig(erpAppsScriptCache);
-  try {
-    const res = await fetch('/ErpSheetWebApp.gs');
-    if (res.ok) {
-      erpAppsScriptCache = await res.text();
-      return injectAppsScriptConfig(erpAppsScriptCache);
-    }
-  } catch { /* fallback */ }
-  return '// Open google-apps-script/ErpSheetWebApp.gs in the GitHub repository.';
+  for (const path of ['/AureliaLedgerUnified.gs', '/ErpSheetWebApp.gs']) {
+    try {
+      const res = await fetch(path);
+      if (res.ok) {
+        erpAppsScriptCache = await res.text();
+        return injectAppsScriptConfig(erpAppsScriptCache);
+      }
+    } catch { /* fallback */ }
+  }
+  return '// Open google-apps-script/AureliaLedgerUnified.gs in the GitHub repository.';
 }
