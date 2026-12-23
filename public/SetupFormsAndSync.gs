@@ -162,9 +162,11 @@ function handleEnterpriseFormSubmit(e) {
     const paymentMethod = map['Payment Method'] || 'Net-15 Invoice';
     const notes = map['Order Notes / Delivery Instructions'] || '';
 
+    const safePhone = /^[+=@-]/.test(phone) ? `'${phone}` : phone;
+
     const respSheet = ss.getSheetByName('Form_Responses');
     respSheet.appendRow([
-      tsStr, responseId, customerName, company, email, phone, address, city, gstin,
+      tsStr, responseId, customerName, company, email, safePhone, address, city, gstin,
       productChoice, qty, paymentMethod, notes, 'Pending'
     ]);
 
@@ -182,7 +184,7 @@ function handleEnterpriseFormSubmit(e) {
       const nextCustRow = custSheet.getLastRow() + 1;
       customerId = 'CUS-' + (200 + nextCustRow);
       custSheet.appendRow([
-        customerId, customerName, company, email, phone, gstin, address, city,
+        customerId, customerName, company, email, safePhone, gstin, address, city,
         `=COUNTIF(Orders!$C$2:$C$500,A${nextCustRow})`,
         `=SUMIF(Orders!$C$2:$C$500,A${nextCustRow},Orders!$I$2:$I$500)`,
         todayStr

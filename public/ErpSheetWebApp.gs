@@ -691,3 +691,155 @@ function doPost(e) {
     try { lock.releaseLock(); } catch (ignore) {}
   }
 }
+
+/* ============================================================================
+ * GOOGLE SHEETS CUSTOM MENU & FORM AUTOMATION (ALL-IN-ONE)
+ * ============================================================================ */
+
+function onOpen() {
+  try {
+    SpreadsheetApp.getUi()
+      .createMenu('Aurelia Ledger')
+      .addItem('Sync Pending Form Responses', 'syncPendingFormResponsesFromMenu')
+      .addItem('Create Linked Google Form', 'setupEnterpriseOrderForm')
+      .addItem('Refresh Form Product Dropdown', 'refreshProductDropdown')
+      .addToUi();
+  } catch (ignore) {
+    // Runs only when opened inside Google Sheets UI
+  }
+}
+
+function syncPendingFormResponsesFromMenu() {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const ss = openBook_();
+    const state = readAllData_(ss);
+    const sheet = getTab_(ss, 'Form_Responses');
+    const pending = state.formResponses.filter(function (f) { return f.syncStatus.toLowerCase() === 'pending'; });
+    let synced = 0;
+    pending.forEach(function (row) {
+      const created = createOrderInternal_(ss, state, {
+        customerName: row.customerName, customerEmail: row.email, company: row.company,
+        phone: row.phone, gstin: row.gstin, billingAddress: row.billingAddress,
+        city: row.city, items: [{ sku: row.productSkuRaw, quantity: row.quantity }],
+        source: 'Google Form', formResponseId: row.responseId,
+        notes: (row.paymentMethod || '') + (row.notes ? ' — ' + row.notes : '')
+      });
+      sheet.getRange(row.rowNumber, 14).setValue('Synced (' + created.orderId + ')');
+      synced++;
+    });
+    SpreadsheetApp.flush();
+    SpreadsheetApp.getActiveSpreadsheet().toast('Synced ' + synced + ' pending form response(s).', 'Aurelia Ledger', 5);
+  } finally {
+    try { lock.releaseLock(); } catch (ignore) {}
+  }
+}
+
+function setupEnterpriseOrderForm() {
+  const ss = openBook_();
+  const invRows = getRows_(ss, 'Inventory');
+  const productChoices = [];
+  for (let i = 1; i < invRows.length; i++) {
+    const sku = String(invRows[i][0] || '').trim();
+    const name = String(invRows[i][1] || '').trim();
+    const stock = num_(invRows[i][5], 0);
+    if (sku && name) {
+      productChoices.push(sku + ' - ' + name + (stock <= 0 ? ' (Backorder)' : ''));
+    }
+  }
+
+  const form = FormApp.create('Enterprise Order & Customer Intake Form');
+  form.setDescription('Submit customer details and product order requests. Orders sync automatically to Inventory, Customers, Orders, and Invoices.');
+  form.setConfirmationMessage('Thank you! Your order request has been received and logged.');
+  form.setCollectEmail(false);
+
+  form.addTextItem().setTitle('Customer Full Name').setRequired(true);
+  form.addTextItem().setTitle('Company / Organization').setRequired(true);
+  form.addTextItem().setTitle('Email Address').setRequired(true);
+  form.addTextItem().setTitle('Phone Number').setRequired(true);
+  form.addParagraphTextItem().setTitle('Billing Address').setRequired(true);
+  form.addTextItem().setTitle('City').setRequired(true);
+  form.addTextItem().setTitle('GSTIN (Optional)').setRequired(false);
+
+  const productItem = form.addListItem().setTitle('Product / SKU').setRequired(true);
+  productItem.setChoiceValues(productChoices.length ? productChoices : ['INV-1001 - ProBook 14 Business Laptop']);
+
+  form.addTextItem().setTitle('Quantity').setRequired(true).setValidation(
+    FormApp.createTextValidation().setHelpText('Enter a positive whole number').requireNumberGreaterThan(0).build()
+  );
+  form.addListItem().setTitle('Payment Method')
+    .setChoiceValues(['NEFT / Bank Transfer', 'UPI / Corporate Card', 'Net-15 Invoice', 'Net-30 Invoice'])
+    .setRequired(true);
+  form.addParagraphTextItem().setTitle('Order Notes / Delivery Instructions').setRequired(false);
+
+  PropertiesService.getScriptProperties().setProperty('ORDER_FORM_ID', form.getId());
+
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'handleEnterpriseFormSubmit') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('handleEnterpriseFormSubmit').forForm(form).onFormSubmit().create();
+
+  Logger.log('LIVE GOOGLE FORM URL: ' + form.getPublishedUrl());
+  Logger.log('EDIT FORM URL: ' + form.getEditUrl());
+  return { formId: form.getId(), publishedUrl: form.getPublishedUrl(), editUrl: form.getEditUrl() };
+}
+
+function refreshProductDropdown() {
+  const formId = PropertiesService.getScriptProperties().getProperty('ORDER_FORM_ID');
+  if (!formId) throw new Error('Run setupEnterpriseOrderForm() first.');
+  const ss = openBook_();
+  const invRows = getRows_(ss, 'Inventory');
+  const choices = [];
+  for (let i = 1; i < invRows.length; i++) {
+    if (invRows[i][0] && invRows[i][1]) choices.push(invRows[i][0] + ' - ' + invRows[i][1]);
+  }
+  const form = FormApp.openById(formId);
+  form.getItems(FormApp.ItemType.LIST).forEach(function (item) {
+    if (item.getTitle() === 'Product / SKU') item.asListItem().setChoiceValues(choices);
+  });
+}
+
+function handleEnterpriseFormSubmit(e) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const ss = openBook_();
+    const map = {};
+    e.response.getItemResponses().forEach(function (r) {
+      map[r.getItem().getTitle()] = String(r.getResponse() || '').trim();
+    });
+
+    const state = readAllData_(ss);
+    const respSheet = getTab_(ss, 'Form_Responses');
+    const nextRow = Math.max(2, respSheet.getLastRow() + 1);
+    const responseId = nextSeqId_(state.formResponses, 'responseId', 'FRM-', 9000, 0);
+    const customerName = map['Customer Full Name'] || 'Unknown Customer';
+    const email = map['Email Address'] || '';
+    const phone = map['Phone Number'] || '';
+    const productChoice = map['Product / SKU'] || '';
+    const qty = Math.max(1, parseInt(map['Quantity'] || '1', 10));
+    const paymentMethod = map['Payment Method'] || 'Net-15 Invoice';
+    const notes = map['Order Notes / Delivery Instructions'] || '';
+
+    respSheet.getRange(nextRow, 1, 1, 14).setValues([[
+      nowTs_(), responseId, customerName, map['Company / Organization'] || '',
+      email, safeText_(phone), map['Billing Address'] || '', map['City'] || '',
+      map['GSTIN (Optional)'] || '', productChoice, qty, paymentMethod, notes, 'Pending'
+    ]]);
+
+    const refreshed = readAllData_(ss);
+    const created = createOrderInternal_(ss, refreshed, {
+      customerName: customerName, customerEmail: email,
+      company: map['Company / Organization'] || '', phone: phone,
+      gstin: map['GSTIN (Optional)'] || '', billingAddress: map['Billing Address'] || '',
+      city: map['City'] || '', items: [{ sku: productChoice, quantity: qty }],
+      source: 'Google Form', formResponseId: responseId,
+      notes: paymentMethod + (notes ? ' — ' + notes : '')
+    });
+    respSheet.getRange(nextRow, 14).setValue('Synced (' + created.orderId + ')');
+    SpreadsheetApp.flush();
+  } finally {
+    try { lock.releaseLock(); } catch (ignore) {}
+  }
+}
