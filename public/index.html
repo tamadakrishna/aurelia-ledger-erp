@@ -11,7 +11,144 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <div class="app-shell">
+  <!-- Authentication / Login Screen -->
+  <section class="auth-screen" id="auth-screen" aria-label="Sign in to Aurelia Ledger">
+    <div class="auth-layout">
+      <!-- Left Brand Panel -->
+      <aside class="auth-brand-panel">
+        <div class="auth-brand-top">
+          <div class="brand-mark auth-mark" aria-hidden="true">AL</div>
+          <div>
+            <div class="auth-brand-name">Aurelia Ledger</div>
+            <div class="auth-brand-tag">Enterprise ERP</div>
+          </div>
+        </div>
+
+        <div class="auth-hero">
+          <div class="auth-status-pill">
+            <span class="live-dot" aria-hidden="true"></span>
+            <span>Live Sheets &amp; Forms Connected</span>
+          </div>
+          <h1 class="auth-headline">Unified inventory, orders, and GST invoicing in one workspace.</h1>
+          <p class="auth-copy">Manage stock thresholds, B2B customer accounts, Google Form order intake, and print-ready tax invoices with real-time spreadsheet sync.</p>
+
+          <ul class="auth-features">
+            <li>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 12 5 5L20 7"/></svg>
+              <span>Real-time Google Sheets inventory &amp; order ledger</span>
+            </li>
+            <li>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 12 5 5L20 7"/></svg>
+              <span>One-click Google Forms customer order sync</span>
+            </li>
+            <li>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 12 5 5L20 7"/></svg>
+              <span>Automated CGST / SGST invoice PDF generation</span>
+            </li>
+          </ul>
+        </div>
+
+        <div class="auth-brand-footer">
+          <span>Aurelia Enterprise Supplies Pvt. Ltd.</span>
+          <span class="mono">v1.0</span>
+        </div>
+      </aside>
+
+      <!-- Right Form Panel -->
+      <div class="auth-form-panel">
+        <div class="auth-card">
+          <div class="auth-tabs" role="tablist" aria-label="Authentication mode">
+            <button type="button" class="auth-tab active" id="auth-tab-login" role="tab" aria-selected="true">Sign In</button>
+            <button type="button" class="auth-tab" id="auth-tab-signup" role="tab" aria-selected="false">Create Account</button>
+          </div>
+
+          <div class="auth-card-header">
+            <h2 id="auth-title">Welcome back</h2>
+            <p id="auth-subtitle">Sign in to access your inventory, orders, and GST invoices.</p>
+          </div>
+
+          <div class="auth-alert" id="auth-alert" role="alert" hidden></div>
+
+          <!-- Sign In Form -->
+          <form id="login-form" class="auth-form" novalidate>
+            <div class="form-field">
+              <label class="form-label" for="login-email">Work Email</label>
+              <input class="text-input auth-input" type="email" id="login-email" autocomplete="email" placeholder="admin@aurelialedger.in" required />
+            </div>
+
+            <div class="form-field">
+              <label class="form-label" for="login-password">Password</label>
+              <div class="password-wrap">
+                <input class="text-input auth-input" type="password" id="login-password" autocomplete="current-password" placeholder="Enter your password" required />
+                <button type="button" class="pw-toggle" data-pw-target="login-password" aria-label="Toggle password visibility">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="auth-row-between">
+              <label class="auth-check">
+                <input type="checkbox" id="login-remember" checked />
+                <span>Remember me</span>
+              </label>
+              <button type="button" class="auth-link-btn" id="btn-forgot-pw">Forgot password?</button>
+            </div>
+
+            <button type="submit" class="btn btn-primary auth-submit" id="login-submit-btn">Sign In to Workspace</button>
+          </form>
+
+          <!-- Sign Up Form -->
+          <form id="signup-form" class="auth-form" hidden novalidate>
+            <div class="form-field">
+              <label class="form-label" for="signup-name">Full Name</label>
+              <input class="text-input auth-input" type="text" id="signup-name" autocomplete="name" placeholder="e.g., Arjun Rao" required />
+            </div>
+
+            <div class="form-field">
+              <label class="form-label" for="signup-email">Work Email</label>
+              <input class="text-input auth-input" type="email" id="signup-email" autocomplete="email" placeholder="you@company.in" required />
+            </div>
+
+            <div class="form-field">
+              <label class="form-label" for="signup-role">Role</label>
+              <select class="select-input full auth-input" id="signup-role">
+                <option value="Operations Manager">Operations Manager</option>
+                <option value="Finance &amp; Billing">Finance &amp; Billing</option>
+                <option value="Inventory Coordinator">Inventory Coordinator</option>
+                <option value="Administrator">Administrator</option>
+              </select>
+            </div>
+
+            <div class="form-field">
+              <label class="form-label" for="signup-password">Password</label>
+              <div class="password-wrap">
+                <input class="text-input auth-input" type="password" id="signup-password" autocomplete="new-password" placeholder="Minimum 6 characters" minlength="6" required />
+                <button type="button" class="pw-toggle" data-pw-target="signup-password" aria-label="Toggle password visibility">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <button type="submit" class="btn btn-primary auth-submit" id="signup-submit-btn">Create Operator Account</button>
+          </form>
+
+          <div class="auth-divider"><span>or quick preview</span></div>
+
+          <button type="button" class="btn btn-secondary auth-demo-btn" id="btn-demo-login">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg>
+            <span>Continue with Demo Admin</span>
+          </button>
+
+          <div class="auth-demo-hint">
+            Demo account: <code class="mono">admin@aurelialedger.in</code> · <code class="mono">Aurelia@2026</code>
+          </div>
+          <div class="auth-mode-note" id="auth-mode-note"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="app-shell" id="app-shell" hidden>
     <!-- Sidebar Navigation -->
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-brand">
@@ -61,6 +198,16 @@
       </nav>
 
       <div class="sidebar-footer">
+        <div class="user-chip" id="user-chip">
+          <div class="user-avatar" id="user-avatar" aria-hidden="true">AL</div>
+          <div class="user-meta">
+            <div class="user-name" id="user-name">Admin</div>
+            <div class="user-role" id="user-role">Administrator</div>
+          </div>
+          <button type="button" class="signout-btn" id="btn-signout" title="Sign out" aria-label="Sign out">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+          </button>
+        </div>
         <a id="sidebar-sheet-link" href="#" target="_blank" rel="noopener noreferrer" class="sheet-card">
           <div class="sheet-card-top">
             <span class="live-dot" aria-hidden="true"></span>

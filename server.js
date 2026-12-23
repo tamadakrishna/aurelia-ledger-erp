@@ -1,6 +1,7 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
 
@@ -528,6 +529,203 @@ app.put('/api/config', (req, res) => {
   saveConfig(updated);
   cache = null;
   res.json(updated);
+});
+
+// -----------------------------------------------------------------------------
+// AUTHENTICATION (BACKED BY LIVE LOGIN & ACCESS GOOGLE SPREADSHEET)
+// -----------------------------------------------------------------------------
+
+const SESSION_COOKIE = 'al_session';
+const sessions = new Map(); // token -> { user, expiresAt }
+
+function hashPassword(password, salt) {
+  return crypto.createHash('sha256').update(`${salt}:${password}`).digest('hex');
+}
+
+function timingSafeHexEqual(a, b) {
+  try {
+    const ba = Buffer.from(String(a || ''), 'hex');
+    const bb = Buffer.from(String(b || ''), 'hex');
+    if (ba.length === 0 || ba.length !== bb.length) return false;
+    return crypto.timingSafeEqual(ba, bb);
+  } catch {
+    return false;
+  }
+}
+
+function parseCookies(req) {
+  const raw = req.headers.cookie || '';
+  const map = {};
+  raw.split(';').forEach((part) => {
+    const idx = part.indexOf('=');
+    if (idx > 0) {
+      map[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  });
+  return map;
+}
+
+function setSessionCookie(res, token, remember = true) {
+  const maxAge = remember ? 60 * 60 * 24 * 7 : undefined;
+  const parts = [`${SESSION_COOKIE}=${encodeURIComponent(token)}`, 'Path=/', 'HttpOnly', 'SameSite=Lax'];
+  if (maxAge) parts.push(`Max-Age=${maxAge}`);
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(res) {
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+}
+
+function getSessionUser(req) {
+  const token = parseCookies(req)[SESSION_COOKIE];
+  if (!token) return null;
+  const sess = sessions.get(token);
+  if (!sess) return null;
+  if (Date.now() > sess.expiresAt) {
+    sessions.delete(token);
+    return null;
+  }
+  return sess.user;
+}
+
+async function readAuthUsers(authSpreadsheetId) {
+  const rows = await readRange(authSpreadsheetId, 'Users!A1:I500');
+  return rows.slice(1).map((r, idx) => ({
+    rowNumber: idx + 2,
+    userId: String(r[0] || '').trim(),
+    fullName: String(r[1] || '').trim(),
+    email: String(r[2] || '').trim().toLowerCase(),
+    role: String(r[3] || 'Operations Manager').trim(),
+    passwordHash: String(r[4] || '').trim(),
+    salt: String(r[5] || '').trim(),
+    status: String(r[6] || 'Active').trim(),
+    createdAt: String(r[7] || '').trim(),
+    lastLogin: String(r[8] || '').trim(),
+  })).filter((u) => u.userId && u.email);
+}
+
+async function logAuthAudit(authSpreadsheetId, { event, userId, email, role, channel, status }) {
+  try {
+    const existing = await readRange(authSpreadsheetId, 'Login_Audit!A1:G500');
+    const nextRow = Math.max(2, existing.length + 1);
+    await batchWrite(authSpreadsheetId, [{
+      op: 'write',
+      range: `Login_Audit!A${nextRow}:G${nextRow}`,
+      data: [[nowTimestamp(), event, userId || '—', email || '—', role || '—', channel || 'Web App', status || 'Success']],
+    }]);
+  } catch (err) {
+    console.warn('Audit log write skipped:', err.message);
+  }
+}
+
+app.get('/api/auth/me', (req, res) => {
+  if (process.env.VERCEL) {
+    return res.status(503).json({ error: 'Vercel snapshot mode active', mode: 'static' });
+  }
+  const user = getSessionUser(req);
+  if (!user) return res.status(401).json({ error: 'Not authenticated' });
+  res.json({ user });
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  if (process.env.VERCEL) {
+    return res.status(503).json({ error: 'Vercel snapshot mode active', mode: 'static' });
+  }
+  try {
+    const cfg = loadConfig();
+    const authSpreadsheetId = cfg.authSpreadsheetId;
+    const email = String(req.body.email || '').trim().toLowerCase();
+    const password = String(req.body.password || '');
+    const remember = req.body.remember !== false;
+    if (!email || !password) return res.status(400).json({ error: 'Email and password are required.' });
+
+    const users = await readAuthUsers(authSpreadsheetId);
+    const user = users.find((u) => u.email === email);
+    const valid = user && timingSafeHexEqual(hashPassword(password, user.salt), user.passwordHash);
+
+    if (!valid) {
+      logAuthAudit(authSpreadsheetId, { event: 'Sign In Attempt', userId: user?.userId, email, role: user?.role, channel: 'Password', status: 'Failed' });
+      return res.status(401).json({ error: 'Invalid email or password.' });
+    }
+    if (user.status.toLowerCase() !== 'active') {
+      logAuthAudit(authSpreadsheetId, { event: 'Blocked Suspended User', userId: user.userId, email, role: user.role, channel: 'Password', status: 'Failed' });
+      return res.status(403).json({ error: 'This account is suspended. Contact an administrator.' });
+    }
+
+    const lastLogin = nowTimestamp();
+    await batchWrite(authSpreadsheetId, [{ op: 'write', range: `Users!I${user.rowNumber}`, data: [[lastLogin]] }]);
+    await logAuthAudit(authSpreadsheetId, { event: 'Sign In', userId: user.userId, email: user.email, role: user.role, channel: 'Password', status: 'Success' });
+
+    const safeUser = { userId: user.userId, fullName: user.fullName, email: user.email, role: user.role, lastLogin };
+    const token = crypto.randomBytes(32).toString('hex');
+    sessions.set(token, { user: safeUser, expiresAt: Date.now() + (remember ? 7 : 1) * 86400000 });
+    setSessionCookie(res, token, remember);
+    res.json({ user: safeUser });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/auth/signup', async (req, res) => {
+  if (process.env.VERCEL) {
+    return res.status(503).json({ error: 'Vercel snapshot mode active', mode: 'static' });
+  }
+  try {
+    const result = await runSerializedWrite(async () => {
+      const cfg = loadConfig();
+      const authSpreadsheetId = cfg.authSpreadsheetId;
+      const fullName = String(req.body.fullName || '').trim();
+      const email = String(req.body.email || '').trim().toLowerCase();
+      const role = String(req.body.role || 'Operations Manager').trim();
+      const password = String(req.body.password || '');
+
+      if (!fullName || !email || password.length < 6) {
+        throw new Error('Name, valid email, and a password of at least 6 characters are required.');
+      }
+
+      const users = await readAuthUsers(authSpreadsheetId);
+      if (users.some((u) => u.email === email)) {
+        throw new Error('An account with this email already exists.');
+      }
+
+      const nextRow = users.reduce((m, u) => Math.max(m, u.rowNumber), 1) + 1;
+      const userId = nextSequentialId(users, 'userId', 'USR-', 0, 3);
+      const salt = crypto.randomBytes(12).toString('hex');
+      const passwordHash = hashPassword(password, salt);
+      const now = nowTimestamp();
+      const today = todayIso();
+
+      await batchWrite(authSpreadsheetId, [{
+        op: 'write',
+        range: `Users!A${nextRow}:I${nextRow}`,
+        data: [[userId, fullName, email, role, passwordHash, salt, 'Active', today, now]],
+      }]);
+      await logAuthAudit(authSpreadsheetId, { event: 'Account Created', userId, email, role, channel: 'Sign Up', status: 'Success' });
+
+      return { userId, fullName, email, role, lastLogin: now };
+    });
+
+    const token = crypto.randomBytes(32).toString('hex');
+    sessions.set(token, { user: result, expiresAt: Date.now() + 7 * 86400000 });
+    setSessionCookie(res, token, true);
+    res.status(201).json({ user: result });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  const token = parseCookies(req)[SESSION_COOKIE];
+  const sess = token ? sessions.get(token) : null;
+  if (token) sessions.delete(token);
+  clearSessionCookie(res);
+  if (sess?.user && !process.env.VERCEL) {
+    const cfg = loadConfig();
+    if (cfg.authSpreadsheetId) {
+      logAuthAudit(cfg.authSpreadsheetId, { event: 'Sign Out', userId: sess.user.userId, email: sess.user.email, role: sess.user.role, channel: 'Web App', status: 'Success' });
+    }
+  }
+  res.json({ ok: true });
 });
 
 app.get('/api/data', async (req, res) => {
