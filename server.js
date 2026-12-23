@@ -525,6 +525,7 @@ app.put('/api/config', (req, res) => {
     defaultTaxRate: num(req.body.defaultTaxRate, current.defaultTaxRate),
     googleFormUrl: String(req.body.googleFormUrl ?? current.googleFormUrl).trim(),
     googleFormEditUrl: String(req.body.googleFormEditUrl ?? current.googleFormEditUrl).trim(),
+    authWebAppUrl: String(req.body.authWebAppUrl ?? current.authWebAppUrl ?? '').trim(),
   };
   saveConfig(updated);
   cache = null;

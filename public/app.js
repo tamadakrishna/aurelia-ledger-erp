@@ -1468,15 +1468,19 @@ function renderSettings(el) {
           </div>
           ${config.authSpreadsheetUrl ? `
             <div style="border-top:1px solid var(--border);padding-top:14px;margin-top:2px;">
-              <div class="form-label">Login &amp; Access Spreadsheet</div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <div class="form-label">Login &amp; Access Spreadsheet</div>
+                <span class="badge ${getAuthWebAppUrl() ? 'badge-success' : 'badge-warn'}">${getAuthWebAppUrl() ? 'Live Web App Connected' : 'Setup Web App Sync'}</span>
+              </div>
               <div style="font-weight:700;font-size:14px;margin-top:2px;">${esc(config.authSpreadsheetTitle || 'Aurelia Ledger - Login & Access DB')}</div>
               <div class="mono" style="margin-top:2px;font-size:11.5px;word-break:break-all;color:var(--text-secondary);">${esc(config.authSpreadsheetId || '')}</div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
                 <span class="badge badge-neutral mono">Users</span>
                 <span class="badge badge-neutral mono">Login_Audit</span>
               </div>
-              <div style="margin-top:10px;">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
                 <a href="${esc(config.authSpreadsheetUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">Open Login Sheet ↗</a>
+                <button type="button" class="btn btn-primary btn-sm" id="cfg-connect-auth-sheet">${getAuthWebAppUrl() ? 'Manage Sync URL' : 'Connect Live Sync'}</button>
               </div>
             </div>
           ` : ''}
@@ -1489,6 +1493,7 @@ function renderSettings(el) {
     </div>
   `;
 
+  el.querySelector('#cfg-connect-auth-sheet')?.addEventListener('click', openConnectAuthSheetModal);
   el.querySelector('#cfg-force-sync').addEventListener('click', () => loadData(true));
   el.querySelector('#settings-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -2099,16 +2104,177 @@ function updateOperatorChip(user) {
   document.getElementById('user-role').textContent = user.role || 'Operator';
 }
 
+const AUTH_WEBAPP_URL_KEY = 'aurelia_auth_webapp_url_v1';
+let authAppsScriptCache = '';
+
+function getAuthWebAppUrl() {
+  try {
+    const saved = localStorage.getItem(AUTH_WEBAPP_URL_KEY);
+    if (saved && saved.trim()) return saved.trim();
+  } catch { /* ignore */ }
+  const fromState = state.data?.config?.authWebAppUrl;
+  if (fromState && fromState.trim()) return fromState.trim();
+  const fromSeed = window.__SEED_DATA__?.config?.authWebAppUrl;
+  if (fromSeed && fromSeed.trim()) return fromSeed.trim();
+  return '';
+}
+
+function setAuthWebAppUrl(url) {
+  const clean = String(url || '').trim();
+  try {
+    if (clean) localStorage.setItem(AUTH_WEBAPP_URL_KEY, clean);
+    else localStorage.removeItem(AUTH_WEBAPP_URL_KEY);
+  } catch { /* ignore */ }
+  if (state.data?.config) state.data.config.authWebAppUrl = clean;
+  if (window.__SEED_DATA__?.config) window.__SEED_DATA__.config.authWebAppUrl = clean;
+  return clean;
+}
+
+async function callAuthWebApp(payload, overrideUrl = '') {
+  const url = (overrideUrl || getAuthWebAppUrl()).trim();
+  if (!url) throw new Error('Google Sheet Auth Web App URL is not configured.');
+  // Send JSON as text/plain to avoid CORS OPTIONS preflight with Google Apps Script Web Apps
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(payload),
+    redirect: 'follow',
+  });
+  const text = await res.text();
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error('Unexpected response from Web App URL. Make sure you deployed as Web app with "Execute as: Me" and "Who has access: Anyone" and copied the /exec URL.');
+  }
+  if (!parsed.ok) throw new Error(parsed.error || 'Google Sheet authentication failed.');
+  return parsed;
+}
+
+async function loadAuthAppsScript() {
+  if (authAppsScriptCache) return authAppsScriptCache;
+  try {
+    const res = await fetch('/AuthSheetWebApp.gs');
+    if (res.ok) {
+      authAppsScriptCache = await res.text();
+      return authAppsScriptCache;
+    }
+  } catch { /* fallback */ }
+  return '// Open google-apps-script/AuthSheetWebApp.gs in the GitHub repository.';
+}
+
+async function openConnectAuthSheetModal() {
+  const sheetUrl = state.data?.config?.authSpreadsheetUrl
+    || window.__SEED_DATA__?.config?.authSpreadsheetUrl
+    || 'https://docs.google.com/spreadsheets/d/1q7agTkoH0sIKle6StesMZneS-HB6bbgfYD-I6Jrv6oc/edit';
+  const currentUrl = getAuthWebAppUrl();
+  const scriptCode = await loadAuthAppsScript();
+
+  openModal({
+    title: 'Connect Live Login Google Sheet',
+    wide: true,
+    bodyHtml: `
+      <p style="margin-top:0;font-size:13px;color:var(--text-secondary);">
+        To make <strong>Create Account</strong> and <strong>Sign In</strong> save &amp; verify directly inside
+        <a href="${esc(sheetUrl)}" target="_blank" rel="noopener noreferrer"><strong>Aurelia Ledger - Login &amp; Access DB ↗</strong></a>
+        from Vercel (free, zero API keys):
+      </p>
+      <ol class="step-list">
+        <li>Open <a href="${esc(sheetUrl)}" target="_blank" rel="noopener noreferrer">your Login Google Sheet ↗</a> → <strong>Extensions → Apps Script</strong>.</li>
+        <li>Paste the script below, click <strong>Save</strong>, then click <strong>Deploy → New deployment</strong>.</li>
+        <li>Choose type <strong>Web app</strong>, set <strong>Execute as: Me</strong> and <strong>Who has access: Anyone</strong>, then click <strong>Deploy</strong>.</li>
+        <li>Copy the generated Web app URL ending in <code class="mono">/exec</code> and paste it below.</li>
+      </ol>
+      <div style="display:flex;gap:8px;margin:12px 0 6px;">
+        <button type="button" class="btn btn-secondary btn-sm" id="modal-copy-auth-gs">Copy AuthSheetWebApp.gs</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="modal-dl-auth-gs">Download .gs</button>
+        <a href="${esc(sheetUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">Open Login Sheet ↗</a>
+      </div>
+      <pre class="code-box" style="max-height:170px;">${esc(scriptCode.slice(0, 1200))}\n// … click Copy or Download for the complete script</pre>
+      <div class="form-field" style="margin-top:16px;">
+        <label class="form-label" for="auth-webapp-input">Deployed Google Apps Script Web App URL (ends with <code>/exec</code>)</label>
+        <input class="text-input mono" id="auth-webapp-input" placeholder="https://script.google.com/macros/s/AKfycb.../exec" value="${esc(currentUrl)}" />
+      </div>
+      <div id="auth-webapp-status" style="margin-top:8px;font-size:12.5px;"></div>
+    `,
+    footerHtml: `
+      ${currentUrl ? '<button type="button" class="btn btn-ghost" id="modal-clear-auth-url">Disconnect</button>' : ''}
+      <button type="button" class="btn btn-secondary" onclick="closeModal()">Close</button>
+      <button type="button" class="btn btn-primary" id="modal-test-auth-url">Test &amp; Save Live Sync</button>
+    `,
+    onMount(modal) {
+      modal.querySelector('#modal-copy-auth-gs').addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(scriptCode);
+          toast('Copied AuthSheetWebApp.gs to clipboard!', 'success');
+        } catch {
+          toast('Could not auto-copy — use Download .gs instead.', 'error');
+        }
+      });
+      modal.querySelector('#modal-dl-auth-gs').addEventListener('click', () => {
+        const blob = new Blob([scriptCode], { type: 'text/plain' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'AuthSheetWebApp.gs';
+        a.click();
+        URL.revokeObjectURL(a.href);
+        toast('Downloaded AuthSheetWebApp.gs', 'success');
+      });
+      modal.querySelector('#modal-clear-auth-url')?.addEventListener('click', () => {
+        setAuthWebAppUrl('');
+        showAuthScreen();
+        closeModal();
+        toast('Disconnected Auth Web App URL.', 'info');
+      });
+      modal.querySelector('#modal-test-auth-url').addEventListener('click', async () => {
+        const url = modal.querySelector('#auth-webapp-input').value.trim();
+        const statusDiv = modal.querySelector('#auth-webapp-status');
+        const btn = modal.querySelector('#modal-test-auth-url');
+        if (!url || !url.startsWith('https://script.google.com/')) {
+          statusDiv.innerHTML = '<span style="color:var(--danger-ink)">Enter a valid https://script.google.com/macros/s/.../exec URL.</span>';
+          return;
+        }
+        btn.disabled = true;
+        btn.textContent = 'Testing connection…';
+        statusDiv.innerHTML = '<span style="color:var(--text-muted)">Verifying connection to Users tab…</span>';
+        try {
+          const health = await callAuthWebApp({ action: 'health' }, url);
+          setAuthWebAppUrl(url);
+          if (!isStaticMode && state.data?.config) {
+            try { await api('/api/config', { method: 'PUT', body: JSON.stringify({ authWebAppUrl: url }) }); } catch { /* ignore */ }
+          }
+          toast(`Connected! Found ${health.userCount ?? 0} account(s) in Google Sheet.`, 'success');
+          updateAuthModeNotice();
+          if (state.activeView === 'settings' && !document.getElementById('app-shell').hidden) renderCurrentView();
+          closeModal();
+        } catch (err) {
+          statusDiv.innerHTML = `<span style="color:var(--danger-ink)">${esc(err.message)}</span>`;
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'Test & Save Live Sync';
+        }
+      });
+    },
+  });
+}
+
+function updateAuthModeNotice() {
+  const noteEl = document.getElementById('auth-mode-note');
+  if (!noteEl) return;
+  if (getAuthWebAppUrl()) {
+    noteEl.innerHTML = '<span style="color:var(--success-ink);font-weight:600;">● Live Google Sheet sync active</span> — accounts saved &amp; verified directly in <code>Users</code> tab.';
+  } else if (!authStaticMode) {
+    noteEl.innerHTML = 'Backed by live Google Sheet: <strong>Aurelia Ledger - Login &amp; Access DB</strong>';
+  } else {
+    noteEl.innerHTML = '<span style="color:var(--warn-ink);font-weight:600;">Browser demo mode only</span> — connect your Sheet Web App below to save accounts into Google Sheets.';
+  }
+}
+
 function showAuthScreen() {
   state.currentUser = null;
   document.getElementById('app-shell').hidden = true;
   document.getElementById('auth-screen').hidden = false;
-  const noteEl = document.getElementById('auth-mode-note');
-  if (noteEl) {
-    noteEl.textContent = authStaticMode
-      ? 'Browser session mode active (static hosting). Accounts verified locally via SHA-256.'
-      : 'Backed by live Google Sheet: Aurelia Ledger - Login & Access DB';
-  }
+  updateAuthModeNotice();
 }
 
 function enterApp(user) {
@@ -2121,6 +2287,17 @@ function enterApp(user) {
 }
 
 async function checkInitialAuth() {
+  if (getAuthWebAppUrl()) {
+    authStaticMode = true;
+    const savedUser = loadLocalSession();
+    if (savedUser) {
+      enterApp(savedUser);
+    } else {
+      showAuthScreen();
+    }
+    return;
+  }
+
   try {
     const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
     const ct = res.headers.get('content-type') || '';
@@ -2149,6 +2326,14 @@ async function checkInitialAuth() {
 }
 
 async function performLogin(email, password, remember = true) {
+  // Priority 1: Live Google Apps Script Web App wired directly to Users & Login_Audit tabs
+  if (getAuthWebAppUrl()) {
+    const res = await callAuthWebApp({ action: 'login', email, password });
+    saveLocalSession(res.user, remember);
+    return res.user;
+  }
+
+  // Priority 2: Local Express backend writing directly via gsheets CLI
   if (!authStaticMode) {
     const res = await fetch('/api/auth/login', {
       method: 'POST',
@@ -2165,9 +2350,10 @@ async function performLogin(email, password, remember = true) {
     authStaticMode = true;
   }
 
+  // Priority 3: Static browser-only fallback when no Web App URL is configured yet
   const users = getLocalAuthUsers();
   const user = users.find((u) => u.email.toLowerCase() === email.toLowerCase());
-  if (!user) throw new Error('Invalid email or password.');
+  if (!user) throw new Error('Invalid email or password. (Connect your Login Sheet Web App to verify against Google Sheets.)');
   const computed = await sha256Hex(`${user.salt}:${password}`);
   if (computed !== user.passwordHash) throw new Error('Invalid email or password.');
   if (String(user.status || 'Active').toLowerCase() !== 'active') {
@@ -2179,6 +2365,14 @@ async function performLogin(email, password, remember = true) {
 }
 
 async function performSignup(fullName, email, role, password) {
+  // Priority 1: Live Google Apps Script Web App writing directly to Users & Login_Audit tabs
+  if (getAuthWebAppUrl()) {
+    const res = await callAuthWebApp({ action: 'signup', fullName, email, role, password });
+    saveLocalSession(res.user, true);
+    return res.user;
+  }
+
+  // Priority 2: Local Express backend writing directly via gsheets CLI
   if (!authStaticMode) {
     const res = await fetch('/api/auth/signup', {
       method: 'POST',
@@ -2195,6 +2389,7 @@ async function performSignup(fullName, email, role, password) {
     authStaticMode = true;
   }
 
+  // Priority 3: Static browser-only fallback when no Web App URL is configured yet
   const users = getLocalAuthUsers();
   if (users.some((u) => u.email.toLowerCase() === email.toLowerCase())) {
     throw new Error('An account with this email already exists.');
@@ -2208,12 +2403,16 @@ async function performSignup(fullName, email, role, password) {
   saveLocalAuthUsers(users);
   const safeUser = { userId, fullName, email: email.toLowerCase(), role };
   saveLocalSession(safeUser, true);
+  toast('Saved to browser storage only — click "Configure Google Sheet Login Sync" to write directly to Google Sheets.', 'info');
   return safeUser;
 }
 
 async function handleLogout() {
+  const prevUser = state.currentUser;
   try {
-    if (!authStaticMode) {
+    if (getAuthWebAppUrl() && prevUser) {
+      callAuthWebApp({ action: 'logout', userId: prevUser.userId, email: prevUser.email, role: prevUser.role }).catch(() => {});
+    } else if (!authStaticMode) {
       await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
     }
   } catch { /* ignore */ }
@@ -2228,6 +2427,7 @@ async function handleLogout() {
 function bindAuthEvents() {
   document.getElementById('auth-tab-login').addEventListener('click', () => setAuthTab('login'));
   document.getElementById('auth-tab-signup').addEventListener('click', () => setAuthTab('signup'));
+  document.getElementById('btn-connect-auth-sheet')?.addEventListener('click', openConnectAuthSheetModal);
 
   document.querySelectorAll('.pw-toggle').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2250,7 +2450,7 @@ function bindAuthEvents() {
     if (!email || !password) return showAuthAlert('Please enter your work email and password.');
 
     btn.disabled = true;
-    btn.textContent = 'Signing in…';
+    btn.textContent = getAuthWebAppUrl() ? 'Verifying with Google Sheet…' : 'Signing in…';
     showAuthAlert('');
     try {
       const user = await performLogin(email, password, remember);
@@ -2276,12 +2476,17 @@ function bindAuthEvents() {
     }
 
     btn.disabled = true;
-    btn.textContent = 'Creating account…';
+    btn.textContent = getAuthWebAppUrl() ? 'Saving to Google Sheet…' : 'Creating account…';
     showAuthAlert('');
     try {
       const user = await performSignup(fullName, email, role, password);
       enterApp(user);
-      toast(`Account created! Welcome, ${user.fullName}.`, 'success');
+      toast(
+        getAuthWebAppUrl()
+          ? `Saved ${user.email} (${user.userId}) directly into Users Google Sheet!`
+          : `Account created! Welcome, ${user.fullName}.`,
+        'success'
+      );
     } catch (err) {
       showAuthAlert(err.message);
     } finally {
