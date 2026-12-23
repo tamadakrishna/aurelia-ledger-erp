@@ -277,13 +277,23 @@ export function openCustomerModal(existing) {
       <button class="btn btn-primary" id="c-save">${isEdit ? 'Save Changes' : 'Add Customer'}</button>
     `,
     onMount(modal) {
+      const saveBtn = modal.querySelector('#c-save');
       modal.querySelector('#c-cancel').addEventListener('click', closeModal);
-      modal.querySelector('#c-save').addEventListener('click', async () => {
-        const btn = modal.querySelector('#c-save');
-        btn.disabled = true;
+      modal.querySelector('form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        saveBtn.click();
+      });
+      saveBtn.addEventListener('click', async () => {
+        const fullName = modal.querySelector('#c-name').value.trim();
+        if (!fullName) {
+          toast('Customer name is required.', 'error');
+          modal.querySelector('#c-name').focus();
+          return;
+        }
+        saveBtn.disabled = true;
         try {
           const payload = {
-            fullName: modal.querySelector('#c-name').value.trim(),
+            fullName,
             company: modal.querySelector('#c-company').value.trim(),
             email: modal.querySelector('#c-email').value.trim(),
             phone: modal.querySelector('#c-phone').value.trim(),
@@ -308,7 +318,7 @@ export function openCustomerModal(existing) {
         } catch (err) {
           toast(err.message, 'error');
         } finally {
-          btn.disabled = false;
+          saveBtn.disabled = false;
         }
       });
     },

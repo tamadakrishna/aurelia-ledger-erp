@@ -42,12 +42,26 @@ export function isLiveSheetConnected() {
   return Boolean(getErpWebAppUrl()) || !staticMode;
 }
 
+function getSavedLocalConfig() {
+  try {
+    const raw = localStorage.getItem('aurelia_ledger_erp_v1');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed?.config && typeof parsed.config === 'object') return parsed.config;
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
 function getActiveSpreadsheetId() {
-  return state.data?.config?.spreadsheetId || window.__SEED_DATA__?.config?.spreadsheetId || '';
+  return state.data?.config?.spreadsheetId
+    || getSavedLocalConfig()?.spreadsheetId
+    || window.__SEED_DATA__?.config?.spreadsheetId
+    || '';
 }
 
 function mergeServerConfig(liveData) {
-  const baseCfg = state.data?.config || window.__SEED_DATA__?.config || {};
+  const baseCfg = state.data?.config || getSavedLocalConfig() || window.__SEED_DATA__?.config || {};
   const mergedCfg = {
     ...baseCfg,
     ...(liveData.config || {}),
